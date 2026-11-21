@@ -1,0 +1,7 @@
+# Factor exposures to monitor (targets are for the book, not single names).
+factors:
+  market_beta:   {target: 0.0, band: 0.15}
+  size:          {target: 0.0, band: 0.30}
+  momentum:      {target: 0.0, band: 0.30}
+  growth:        {target: 0.0, band: 0.40}
+  sector_ai_semis: {target: 0.0, band: 0.25}   # you are in a concentrated theme: watch this one

@@ -1,0 +1,13 @@
+# STARTER universe for physical AI / autonomy. Verify every ticker, listing status,
+# liquidity and borrow availability before use. Names change (SPACs, delistings, M&A).
+sectors:
+  av_software_platforms: [TSLA, GOOGL, MBLY, AUR, UBER]
+  sensors_lidar_radar: [HSAI, OUST, AEVA]
+  compute_and_semis: [NVDA, QCOM, ON, AMBA, TSM]
+  robotaxi_china_adr: [PONY, WRD, XPEV]
+  robotics_automation: [SYM, TER, ROK, CGNX, ISRG, SERV]
+  tier1_auto_suppliers: [APTV]
+screens:
+  min_market_cap_usd: 1.0e9
+  min_adv_usd: 20.0e6
+  require_borrow_for_shorts: true

@@ -1,0 +1,11 @@
+services:
+  db:
+    image: timescale/timescaledb-ha:pg16   # Postgres + Timescale + pgvector
+    environment:
+      POSTGRES_USER: parallax
+      POSTGRES_PASSWORD: parallax
+      POSTGRES_DB: parallax
+    ports: ["5432:5432"]
+    volumes: ["pgdata:/home/postgres/pgdata/data"]
+volumes:
+  pgdata:

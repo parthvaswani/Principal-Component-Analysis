@@ -1,0 +1,11 @@
+# PLACEHOLDER numbers. Set these deliberately, commit them, and treat changes
+# as reviewed events (see docs/RISK_POLICY.md). You do NOT get to edit this intraday.
+max_single_name_pct: 0.08        # of NAV, per position
+max_gross_pct: 1.50              # gross exposure / NAV
+max_net_pct_abs: 0.20            # |net| / NAV  (long/short book stays near neutral)
+max_daily_loss_pct: 0.02
+dd_soft_pct: 0.05                # drawdown from high-water mark: cut gross
+dd_hard_pct: 0.075               # drawdown from HWM: flatten + halt
+soft_gross_multiplier: 0.5
+red_team_required_above_pct: 0.03   # new position > 3% NAV needs red-team review
+max_adv_participation: 0.05
