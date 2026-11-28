@@ -1,52 +1,54 @@
 # Parallax
 
-An AI-native operating system for a **single-PM fundamental long/short pod** focused on
-**physical AI and autonomous vehicles**. You are the portfolio manager. Agents fill the
-analyst, red-team, quant-research and dev roles. Deterministic code owns risk and execution.
+A research system for a **single-PM long/short pod**: physical AI / autonomous vehicles (the
+live book, ~$15k), a cybersecurity research basket, and a fixed-income research desk. You are
+the portfolio manager. AI agents fill the analyst, quant-researcher, fixed-income RV and
+red-team roles. A deterministic risk engine (not an agent) checks every proposal.
 
-> **Agents propose. Deterministic code disposes. You decide.**
+> **Agents propose. Deterministic code checks. You decide, and you place every trade yourself.**
+
+Parallax outputs **trade tickets**. It has no order placement and no broker write access, and
+tests (`tests/test_no_execution.py`) fail if anyone adds them.
 
 ## Principles
-1. **Event log is the source of truth.** Append-only; every data arrival, agent call (prompt hash + model), thesis, risk decision, order, fill and PM decision is an event.
-2. **Point-in-time or it didn't happen.** Research code reads documents only through `PITStore.as_of(...)`, keyed on `known_time`.
-3. **No LLM in `risk/` or `execution/`.** Limits are config, versioned in git, and not editable intraday.
-4. **No source, no thesis.** Citations are verified verbatim against the document; fabricated citations raise.
-5. **Same engine in backtest and live.** Only the clock, data source and broker change.
-6. **You are the bottleneck by design.** The interface is a morning brief and a ranked idea queue, not a firehose.
+1. **Tickets, not orders.** The pipeline ends at a ticket you enter at your broker by hand.
+2. **Numbers come from code.** No LLM calls and no network in `risk/` (`tests/test_risk_purity.py`). Agents may only cite numbers that deterministic code or a source document produced.
+3. **Point-in-time or it didn't happen.** Data is keyed on `known_time`. Every signal has a test that perturbs the future and asserts the past doesn't move.
+4. **Every hypothesis is logged.** `state/hypotheses.jsonl` is append-only and hash-chained. A locked holdout (`config/holdout.yaml`) can only be opened with a logged reason.
+5. **No source, no thesis.** Citations are checked verbatim against the document.
+6. **Honest limits.** Free data has real gaps; see `docs/DATA_LIMITS.md`. Fixed-income tickets are research-only at this size.
 
 ## Layout
 ```
-config/        risk_limits.yaml, universe.yaml, factors.yaml
-db/migrations/ Postgres + Timescale + pgvector schema (append-only events table)
+config/        risk_limits, universe, factors, holdout, book.example
 src/parallax/
-  core/        event schema + event log
-  data/        EDGAR, transcripts, market data, point-in-time store   (skeletons)
-  research/    analyst + red-team agents, thesis schemas, LLM client
-  risk/        deterministic pre-trade checks, drawdown ladder         (working + tested)
-  execution/   order manager, broker interface, paper broker, kill switch (working)
-  backtest/    event-replay backtester, hypothesis registry            (skeleton)
-  pm/          morning brief, decision journal                         (skeleton)
-  fixed_income/ yield-curve PCA rich/cheap research module               (working + tested)
+  core/         event schema + append-only event log (memory / JSONL / Postgres)
+  risk/         deterministic ticket checks, drawdown ladder, kill switch   (working + tested)
+  pm/           tickets (propose/export), book loader, journal, morning brief (brief = stub)
+  backtest/     hypothesis registry + holdout guard (working); replay engine (stub)
+  fixed_income/ Treasury curve PCA rich/cheap                                (working + tested)
+  research/     analyst + red-team agents, thesis schemas, citation check   (partial)
+  data/         point-in-time store (in-memory); ingestion                   (stub)
+  ui/           local Streamlit app                                          (Phase 1 shell)
 tests/
-docs/          ARCHITECTURE.md, RISK_POLICY.md, ROADMAP.md
+docs/          ARCHITECTURE, RISK_POLICY, ROADMAP, DATA_LIMITS, FIXED_INCOME_PCA
 ```
 
 ## Quickstart
 ```bash
-cp .env.example .env
-make up            # Postgres + Timescale + pgvector
-make install
-make db            # apply migrations
-make test
-parallax kill "testing"   # engage the kill switch
-parallax release
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev,ui]"
+pytest -q && ruff check src tests
+cp config/book.example.yaml state/book.yaml   # then edit by hand from your broker statement
+parallax ticket-check MBLY buy 50 12.40 --thesis-id t1 --rationale "test"
+parallax curve-pca                # synthetic demo; logged to the hypothesis registry
+parallax ui                       # local research UI
+parallax kill "reason" ; parallax release
 ```
 
 ## Status
-Working: yield-curve PCA study (docs/FIXED_INCOME_PCA.md), event schema/log, risk engine + drawdown ladder, kill switch, OMS + paper broker, citation verification.
-Skeleton: ingestion, backtester, morning brief, Postgres replay.
-See `docs/ROADMAP.md`.
+See `docs/ROADMAP.md` for the nine phases. Phase 1 (ticket-only refactor, guardrails, UI shell) is done.
 
 ## Disclaimer
-Research software, not investment advice. Paper trade first. Managing outside capital
-may trigger adviser/fund regulation, so consult a fund formation attorney.
+Research software, not investment advice. Managing outside capital may trigger adviser/fund
+regulation. Public data only; nothing from any employer.

@@ -6,3 +6,5 @@ state/KILL
 *.egg-info/
 .pytest_cache/
 data_cache/
+state/book.yaml
+state/events.jsonl

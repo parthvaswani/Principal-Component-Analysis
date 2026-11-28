@@ -1,27 +1,23 @@
-"""Event-replay backtester (skeleton).
+"""Backtester (skeleton; built in Phase 4).
 
-Principle: reuse the SAME RiskEngine / OrderManager as live. Only swap the clock, the data
-source (PITStore.as_of) and the broker (a slippage- and borrow-aware simulator).
-Log every hypothesis tested in `hypotheses` so multiple-testing can be corrected for later.
+Principle: replay point-in-time data, generate tickets with the SAME signal code and RiskEngine
+used for live research, and simulate fills with costs and borrow. There is no live broker to
+swap in: the live path ends at a ticket the PM places by hand.
+
+Every parameter combination tried goes through backtest.registry.HypothesisRegistry, and
+evaluation dates go through backtest.holdout.HoldoutGuard.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
+from .registry import HypothesisRegistry
 
-@dataclass
-class HypothesisRegistry:
-    tested: list[dict] = field(default_factory=list)
-
-    def register(self, name: str, params: dict) -> int:
-        self.tested.append({"name": name, "params": params})
-        return len(self.tested)
+__all__ = ["HypothesisRegistry", "replay_dates"]
 
 
 def replay_dates(start: datetime, end: datetime, step_days: int = 1):
-    # TODO: use a trading calendar, not naive date arithmetic
-    from datetime import timedelta
+    # TODO(Phase 4): use a trading calendar, not naive date arithmetic
     t = start
     while t <= end:
         yield t

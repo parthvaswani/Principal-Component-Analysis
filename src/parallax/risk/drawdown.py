@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from .limits import Limits
 from .types import Portfolio
 
 
-class DDState(str, Enum):
+class DDState(StrEnum):
     NORMAL = "normal"
     REDUCE = "reduce"   # soft stop: gross cap multiplied down
     HALT = "halt"       # hard stop: only risk-reducing orders allowed

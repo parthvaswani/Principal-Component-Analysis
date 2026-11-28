@@ -1,13 +1,19 @@
 # Risk policy (the "platform" you impose on yourself)
 
-All limits live in `config/risk_limits.yaml`. Numbers there are placeholders.
+All limits live in `config/risk_limits.yaml`. Numbers there are placeholders. At a ~$15k book,
+8% single-name is about $1,200 per position.
 
-- **Pre-trade checks** (single-name, gross, net, ADV participation, daily loss, thesis required, red-team required above size).
-- **Drawdown ladder:** soft stop cuts the gross cap; hard stop allows only risk-reducing orders.
-- **Kill switch:** file-backed, survives restarts, released only by an explicit manual command.
+- **Ticket checks** (single-name, gross, net, ADV participation, daily loss, thesis required, red-team required above size). "Within limits" means a ticket may be shown to you, not that you should trade it.
+- **Drawdown ladder:** soft stop cuts the gross cap; hard stop allows only risk-reducing tickets.
+- **Kill switch:** file-backed, survives restarts. Engage from CLI or UI; release only via `parallax release`.
 - **Change control:** limit changes happen via commit + 24h cool-off, never intraday, and never after a loss on the same day.
-- **Reconciliation:** broker vs internal positions after every fill batch; any mismatch engages the kill switch.
-- **Always allowed:** orders that reduce risk.
+- **Book reconciliation:** you update `state/book.yaml` from your broker statement. Parallax never reads from or writes to a broker.
+- **Always allowed:** tickets that reduce risk.
 
-## To decide before live
-Borrow/short-availability handling · earnings-event position caps · factor exposure bands (`factors.yaml`) as hard vs soft limits · gap-risk rules for overnight holds.
+## Account realities at this size
+- Shorting needs a margin account; borrow availability and fees are not in free data (enter them by hand).
+- US margin accounts under $25k are subject to pattern-day-trader rules.
+- Fixed-income tickets are research-only at this size.
+
+## To decide
+Borrow handling · earnings-event caps · factor bands (`factors.yaml`) hard vs soft · overnight gap rules.

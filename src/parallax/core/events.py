@@ -1,25 +1,27 @@
-"""Event schema. The append-only event log is the source of truth for everything."""
+"""Event schema. The append-only event log is the source of truth for everything.
+
+There are deliberately no order/fill/reconciliation events: Parallax proposes tickets and the
+PM places trades by hand. Positions come back in as a PM-entered book snapshot.
+"""
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     DATA_ARRIVED = "data.arrived"
     AGENT_CALL = "agent.call"                 # prompt hash, model, version, output
     THESIS_WRITTEN = "research.thesis_written"
     RED_TEAM_REVIEW = "research.red_team_review"
-    ORDER_PROPOSED = "pm.order_proposed"
+    TICKET_PROPOSED = "pm.ticket_proposed"    # ticket + deterministic risk verdict
     PM_DECISION = "pm.decision"               # your decision journal entries
+    BOOK_SNAPSHOT = "pm.book_snapshot"        # positions as entered by the PM
     RISK_DECISION = "risk.decision"
-    ORDER_SUBMITTED = "exec.order_submitted"
-    FILL = "exec.fill"
-    RECONCILIATION = "exec.reconciliation"
     KILL_SWITCH = "risk.kill_switch"
 
 
@@ -28,6 +30,6 @@ class Event(BaseModel):
     type: EventType
     event_time: datetime        # when it happened in the world
     known_time: datetime        # when WE could first have known it (point-in-time!)
-    recorded_time: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    recorded_time: datetime = Field(default_factory=lambda: datetime.now(UTC))
     source: str
     payload: dict[str, Any]

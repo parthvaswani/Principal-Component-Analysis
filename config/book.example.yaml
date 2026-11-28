@@ -1,0 +1,7 @@
+# Example book. Copy to state/book.yaml (gitignored) and keep it updated BY HAND from your
+# broker statement. Parallax never connects to a broker. Shares: + long, - short.
+cash: 15000
+positions: {}
+prices: {}
+high_water_mark: 15000
+day_start_nav: 15000

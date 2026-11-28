@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
+ui = ["streamlit>=1.35", "pandas>=2.0"]
 
 [project.scripts]
 parallax = "parallax.cli:app"
@@ -29,3 +30,12 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "SIM", "B"]
+ignore = ["E702"]   # allow `a; b` one-liners in tests

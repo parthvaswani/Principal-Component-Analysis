@@ -1,12 +1,13 @@
-# Roadmap
+# Roadmap (nine phases)
 
-1. **Data (PIT):** EDGAR ingestion with acceptance timestamps; one transcript vendor; daily bars with delistings + borrow data.
-2. **Research:** analyst agent for one sub-sector, structured theses, citation verification in CI.
-3. **Red team + journal:** required review above size threshold; decision journal on every sizing/override.
-4. **Backtester:** event replay on the same risk engine; hypothesis registry; locked holdout.
-5. **Paper trading:** 3+ months with realistic slippage/borrow; daily reconciliation.
-6. **Live, small size:** after written go-live checklist (kill switch drill, reconciliation drill, drawdown-ladder drill).
-7. **Quant researcher agent:** last, once data and backtester are trusted.
+Each phase: plan → PM approval → tests first → implement → pytest + ruff → plain-language write-up.
 
-## Open questions
-Broker (IBKR vs Alpaca vs other) · transcript/alt-data vendors and licensing · factor model source · hosting.
+1. **Ticket-only refactor + guardrails + UI shell.** ✅ `execution/` removed; `TradeTicket`; no-execution and risk-purity tests; hash-chained hypothesis registry; locked holdout; JSONL event log; Streamlit shell.
+2. **Point-in-time data layer.** Treasury par curve, FRED, FedInvest bond prices, EDGAR submissions + XBRL, daily prices (yfinance / Stooq adapters, flagged), local cache with `known_time` rules.
+3. **Equity PCA-regression RV.** Physical AI and cybersecurity baskets; future-perturbation tests; peer-relative "fair value" with stated limits.
+4. **Backtester.** Event replay, costs + borrow, trading calendar, registry-enforced trial counts, holdout.
+5. **Fixed-income analytics.** Bond pricing, DV01, duration, convexity, key-rate durations, DV01-neutral butterflies, curve PCA on real data.
+6. **Vol.** Bachelier/Black pricers, implied-vol solver, realized vol, implied-vs-realized (implied inputs manual).
+7. **Analyst agent + news.** Cited theses, cybersecurity service classification from 10-K text, 8-K / press-release / GDELT ingestion, numeric-claim verifier.
+8. **Red team + quant researcher.** Red team on a different model family; quant researcher proposes hypotheses that only run through deterministic code and the registry.
+9. **PM cockpit.** Morning brief, decision journal, full UI, ticket queue.

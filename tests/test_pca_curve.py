@@ -1,7 +1,12 @@
 import numpy as np
 
 from parallax.fixed_income.pca_curve import (
-    cumulative_residual, fit_pca, half_life, rich_cheap, rolling_residuals, zscore,
+    cumulative_residual,
+    fit_pca,
+    half_life,
+    rich_cheap,
+    rolling_residuals,
+    zscore,
 )
 from parallax.fixed_income.synthetic import TENORS_YEARS, make_curve
 

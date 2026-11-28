@@ -1,0 +1,5 @@
+# Locked holdout. Research and backtests may only fit/evaluate on dates BEFORE `start`.
+# Touching the holdout requires HoldoutGuard.unlock(reason), which is logged forever in
+# state/hypotheses.jsonl. Once burned, it stays burned: pick a new holdout, don't reuse it.
+# PLACEHOLDER: choose this deliberately before Phase 3, then don't move it.
+start: 2025-01-01

@@ -19,5 +19,5 @@ class Limits:
     max_adv_participation: float
 
     @classmethod
-    def from_yaml(cls, path: str | Path) -> "Limits":
+    def from_yaml(cls, path: str | Path) -> Limits:
         return cls(**yaml.safe_load(Path(path).read_text()))

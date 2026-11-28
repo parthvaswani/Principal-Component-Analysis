@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from parallax.core.event_log import EventLog
 from parallax.core.events import Event, EventType
@@ -18,7 +18,7 @@ class Agent:
 
     def _call(self, system: str, user: str) -> str:
         out = self.llm.complete(system, user)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.log.append(Event(
             type=EventType.AGENT_CALL, event_time=now, known_time=now, source=self.role,
             payload={"model": self.llm.model,

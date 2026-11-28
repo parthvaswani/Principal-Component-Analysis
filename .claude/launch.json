@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "parallax-ui",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["-m", "streamlit", "run", "src/parallax/ui/app.py", "--server.port", "8501"],
+      "port": 8501
+    }
+  ]
+}

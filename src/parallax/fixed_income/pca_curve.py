@@ -122,7 +122,7 @@ def half_life(x: np.ndarray) -> float:
 def rich_cheap(z_latest: np.ndarray, tenors: list[str], threshold: float = 2.0) -> dict[str, str]:
     """Flag tenors whose cumulative residual z-score is extreme. Research output, not an order."""
     out = {}
-    for name, z in zip(tenors, z_latest):
+    for name, z in zip(tenors, z_latest, strict=True):
         if np.isnan(z):
             continue
         if z >= threshold:

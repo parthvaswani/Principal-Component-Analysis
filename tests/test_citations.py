@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,7 +13,7 @@ def _thesis(passage):
                   citations=[Citation(doc_id="d1", passage=passage)])
 
 
-DOCS = [Doc("d1", "MBLY", "10-K", datetime(2026, 1, 1, tzinfo=timezone.utc), "revenue grew strongly in the period")]
+DOCS = [Doc("d1", "MBLY", "10-K", datetime(2026, 1, 1, tzinfo=UTC), "revenue grew strongly in the period")]
 
 
 def test_real_citation_passes():
