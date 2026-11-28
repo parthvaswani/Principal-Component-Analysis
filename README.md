@@ -28,7 +28,7 @@ src/parallax/
   backtest/     hypothesis registry + holdout guard (working); replay engine (stub)
   fixed_income/ Treasury curve PCA rich/cheap                                (working + tested)
   research/     analyst + red-team agents, thesis schemas, citation check   (partial)
-  data/         point-in-time store (in-memory); ingestion                   (stub)
+  data/         PIT Parquet store, raw cache, known_time rules, sources     (working + tested)
   ui/           local Streamlit app                                          (Phase 1 shell)
 tests/
 docs/          ARCHITECTURE, RISK_POLICY, ROADMAP, DATA_LIMITS, FIXED_INCOME_PCA
@@ -37,17 +37,21 @@ docs/          ARCHITECTURE, RISK_POLICY, ROADMAP, DATA_LIMITS, FIXED_INCOME_PCA
 ## Quickstart
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,ui]"
+pip install -e ".[dev,ui,data]"
 pytest -q && ruff check src tests
 cp config/book.example.yaml state/book.yaml   # then edit by hand from your broker statement
 parallax ticket-check MBLY buy 50 12.40 --thesis-id t1 --rationale "test"
 parallax curve-pca                # synthetic demo; logged to the hypothesis registry
+parallax fetch treasury && parallax fetch fred && parallax fetch prices
+parallax fetch options            # run daily to build an implied-vol history
+export SEC_USER_AGENT='Your Name you@example.com' && parallax fetch edgar
+parallax data-status
 parallax ui                       # local research UI
 parallax kill "reason" ; parallax release
 ```
 
 ## Status
-See `docs/ROADMAP.md` for the nine phases. Phase 1 (ticket-only refactor, guardrails, UI shell) is done.
+See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI) and 2 (point-in-time data) are done.
 
 ## Disclaimer
 Research software, not investment advice. Managing outside capital may trigger adviser/fund

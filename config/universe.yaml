@@ -11,3 +11,18 @@ screens:
   min_market_cap_usd: 1.0e9
   min_adv_usd: 20.0e6
   require_borrow_for_shorts: true
+
+# Research basket (not the live book): PCA relative value + "what do they sell" analysis.
+research_baskets:
+  cybersecurity:
+    endpoint_xdr: [CRWD, S]
+    network_firewall_sase: [PANW, FTNT, CHKP, ZS, NET, AKAM]
+    identity: [OKTA]
+    vuln_secops: [QLYS, TENB, RPD]
+    data_security: [VRNS]
+    consumer: [GEN]
+    verify: [CYBR]        # Palo Alto agreed to acquire CyberArk; check listing status before use
+
+rates:
+  fred_series: [DGS1MO, DGS3MO, DGS6MO, DGS1, DGS2, DGS3, DGS5, DGS7, DGS10, DGS20, DGS30, T10Y2Y, T10Y3M]
+  option_underlyings: [TLT, IEF]

@@ -3,7 +3,7 @@
 Each phase: plan → PM approval → tests first → implement → pytest + ruff → plain-language write-up.
 
 1. **Ticket-only refactor + guardrails + UI shell.** ✅ `execution/` removed; `TradeTicket`; no-execution and risk-purity tests; hash-chained hypothesis registry; locked holdout; JSONL event log; Streamlit shell.
-2. **Point-in-time data layer.** Treasury par curve, FRED, FedInvest bond prices, EDGAR submissions + XBRL, daily prices (yfinance / Stooq adapters, flagged), local cache with `known_time` rules.
+2. **Point-in-time data layer.** ✅ Treasury par curve, FRED H.15, EDGAR submissions + XBRL, yfinance bars + splits/dividends, daily TLT/IEF option snapshots; immutable raw cache; Parquet store with vintages. (FedInvest moved to Phase 5.)
 3. **Equity PCA-regression RV.** Physical AI and cybersecurity baskets; future-perturbation tests; peer-relative "fair value" with stated limits.
 4. **Backtester.** Event replay, costs + borrow, trading calendar, registry-enforced trial counts, holdout.
 5. **Fixed-income analytics.** Bond pricing, DV01, duration, convexity, key-rate durations, DV01-neutral butterflies, curve PCA on real data.

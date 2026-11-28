@@ -17,6 +17,7 @@ from parallax.backtest.holdout import HoldoutGuard
 from parallax.backtest.registry import HypothesisRegistry
 from parallax.core.event_log import JsonlEventLog
 from parallax.core.events import EventType
+from parallax.data.series_store import SeriesStore
 from parallax.pm.book import load_book
 from parallax.pm.tickets import propose_ticket, to_csv, to_text
 from parallax.risk.drawdown import drawdown_state
@@ -28,6 +29,7 @@ from parallax.risk.types import TradeTicket
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = ROOT / "config"
 STATE = Path(os.environ.get("PARALLAX_STATE_DIR", ROOT / "state"))
+DATA = Path(os.environ.get("PARALLAX_DATA_DIR", ROOT / "data_cache"))
 
 limits = Limits.from_yaml(CONFIG / "risk_limits.yaml")
 kill = KillSwitch(STATE / "KILL")
@@ -44,8 +46,29 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-tab_book, tab_ticket, tab_curve, tab_hyp, tab_status = st.tabs(
-    ["Book & risk", "Ticket check", "Treasury curve PCA", "Hypothesis log", "Status"])
+tab_book, tab_ticket, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
+    ["Book & risk", "Ticket check", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+
+# ---------------------------------------------------------------- data
+with tab_data:
+    from parallax.data.status import data_status
+    st.write(f"Point-in-time store at `{DATA}`. Fetch with `parallax fetch treasury|fred|edgar|prices|options` "
+             "in a terminal (the UI never downloads anything).")
+    rows = data_status(DATA)
+    st.dataframe(pd.DataFrame([{"dataset": r["dataset"], "rows": r["rows"], "series": r["series"],
+                                "last obs": r["last_obs"], "last known (UTC)": r["last_known"],
+                                "known when": r["known_rule"], "caveats": " / ".join(r["caveats"])}
+                               for r in rows]), hide_index=True)
+    curve_now = SeriesStore(DATA).wide("treasury_par", datetime.now(UTC))
+    if curve_now.height:
+        from parallax.data.sources.treasury import tenor_years
+        last = curve_now.tail(1).to_dicts()[0]
+        pts = sorted((tenor_years(k), k.removeprefix("UST_PAR_"), v) for k, v in last.items()
+                     if k != "obs_date" and v is not None)
+        st.subheader(f"Treasury par curve, {last['obs_date']}")
+        st.line_chart(pd.DataFrame({"maturity (years)": [p[0] for p in pts], "par yield %": [p[2] for p in pts]}),
+                      x="maturity (years)", y="par yield %")
+        st.caption("Smoothed fitted curve published by Treasury.")
 
 # ---------------------------------------------------------------- book & risk
 with tab_book:
@@ -108,8 +131,11 @@ with tab_ticket:
 with tab_curve:
     st.warning("Research output, not a trade. On smoothed public curves (Treasury par / FRED CMT) the "
                "residuals are mostly interpolation noise. The synthetic demo mean-reverts by construction.")
-    up = st.file_uploader("Yield-curve CSV (date column, then one column per tenor). Leave empty for synthetic.",
-                          type="csv")
+    src_choice = st.radio("Data", ["Synthetic demo", "Stored Treasury par curve", "Upload CSV"], horizontal=True)
+    up = st.file_uploader("Yield-curve CSV (date column, then one column per tenor)", type="csv") \
+        if src_choice == "Upload CSV" else None
+    if src_choice != "Synthetic demo":
+        st.caption(f"Real data is truncated before the locked holdout ({guard.start}).")
     a, b, c, d = st.columns(4)
     window = a.number_input("PCA window", 60, 1000, 250)
     k = b.number_input("Components k", 1, 5, 3)
@@ -124,16 +150,31 @@ with tab_curve:
             rolling_residuals,
             zscore,
         )
-        if up is not None:
+        y = None
+        if src_choice == "Upload CSV" and up is not None:
             tmp = STATE / "_upload.csv"
             tmp.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_bytes(up.getvalue())
             dates, tenors, y = load_curve_csv(tmp)
             dataset = up.name
-        else:
+        elif src_choice == "Stored Treasury par curve":
+            cols = [f"UST_PAR_{t}" for t in ("3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y")]
+            w = SeriesStore(DATA).wide("treasury_par", datetime.now(UTC))
+            w = w.select(["obs_date", *[c for c in cols if c in w.columns]]).drop_nulls()
+            if w.height:
+                dates, tenors = w["obs_date"].to_list(), [c.removeprefix("UST_PAR_") for c in w.columns[1:]]
+                y, dataset = w.drop("obs_date").to_numpy(), "treasury_par (stored, as of now)"
+        elif src_choice == "Synthetic demo":
             from parallax.fixed_income.synthetic import TENORS_YEARS, make_curve
             y, tenors, dataset = make_curve(), [f"{t:g}y" for t in TENORS_YEARS], "synthetic"
             dates = list(range(len(y)))
+        if y is not None and src_choice != "Synthetic demo":
+            cut = guard.cutoff_index(dates)
+            dates, y = dates[:cut], y[:cut]
+            dataset += f" [< {guard.start}]"
+        if y is None or len(y) < int(window) + int(lookback) + 30:
+            st.error("No usable data: fetch with `parallax fetch treasury`, upload a CSV, or shorten the window.")
+            st.stop()
         rec = registry.register("curve_pca", {"window": int(window), "k": int(k), "lookback": int(lookback),
                                               "threshold": float(thr)}, dataset=dataset)
         cres = cumulative_residual(rolling_residuals(y, int(window), int(k)), int(lookback))
@@ -174,7 +215,7 @@ with tab_status:
 | Tickets + risk engine + kill switch | working, tested |
 | Hypothesis registry + locked holdout | working, tested |
 | Treasury curve PCA | working on synthetic / uploaded CSV |
-| Data ingestion (Treasury, FRED, EDGAR, prices) | Phase 2 |
+| PIT data: Treasury, FRED, EDGAR/XBRL, prices, option snapshots | working (Phase 2) |
 | Equity PCA-regression RV (AV + cybersecurity) | Phase 3 |
 | Backtester | Phase 4 |
 | DV01 / duration / convexity / KRDs / butterflies | Phase 5 |

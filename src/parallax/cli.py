@@ -11,6 +11,10 @@ from parallax.risk.killswitch import KillSwitch
 app = typer.Typer(help="parallax: single-PM pod research system. Proposes tickets; you place trades.")
 
 STATE = Path(os.environ.get("PARALLAX_STATE_DIR", "state"))
+DATA = Path(os.environ.get("PARALLAX_DATA_DIR", "data_cache"))
+
+fetch_app = typer.Typer(help="Download public data into the point-in-time store (network).")
+app.add_typer(fetch_app, name="fetch")
 
 
 def _book_path() -> Path:
@@ -112,3 +116,100 @@ def ui() -> None:
     app_path = Path(__file__).parent / "ui" / "app.py"
     subprocess.run([sys.executable, "-m", "streamlit", "run", str(app_path),
                     "--browser.gatherUsageStats", "false"], check=False)
+
+
+# ---------------------------------------------------------------- data (Phase 2)
+def _stores():
+    from parallax.data.raw_cache import RawCache
+    from parallax.data.series_store import SeriesStore
+    return RawCache(DATA), SeriesStore(DATA)
+
+
+@fetch_app.command("treasury")
+def fetch_treasury(start_year: int = 1990, end_year: int = typer.Option(None, help="default: this year")) -> None:
+    """US Treasury daily par yield curve, one CSV per year."""
+    from parallax.data.sources import treasury
+    from parallax.data.sources.http import Fetcher
+    cache, store = _stores()
+    end = end_year or datetime.now(UTC).year
+    f = Fetcher()
+    try:
+        n = treasury.fetch(list(range(start_year, end + 1)), cache, store, f)
+    finally:
+        f.close()
+    typer.echo(f"treasury_par: {n} new rows")
+
+
+@fetch_app.command("fred")
+def fetch_fred(series: list[str] = typer.Argument(None, help="FRED ids; default from universe.yaml")) -> None:
+    """FRED H.15 Treasury series (no API key)."""
+    from parallax.data import universe
+    from parallax.data.sources import fred
+    from parallax.data.sources.http import Fetcher
+    cache, store = _stores()
+    f = Fetcher()
+    try:
+        n = fred.fetch(series or universe.rates()["fred_series"], cache, store, f)
+    finally:
+        f.close()
+    typer.echo(f"fred: {n} new rows")
+
+
+@fetch_app.command("edgar")
+def fetch_edgar(tickers: list[str] = typer.Argument(None, help="default: live book + cybersecurity basket")) -> None:
+    """SEC filings index + XBRL facts. Needs SEC_USER_AGENT='Name email' in your shell."""
+    from parallax.data import universe
+    from parallax.data.sources import edgar
+    from parallax.data.sources.http import Fetcher
+    cache, store = _stores()
+    tk = tickers or sorted(set(universe.live_book()) | set(universe.basket("cybersecurity")))
+    try:
+        res = edgar.fetch(tk, DATA, cache, store, lambda ua, gap: Fetcher(ua, gap))
+    except edgar.MissingUserAgent as e:
+        raise typer.Exit(str(e)) from e
+    for t, n in res.items():
+        typer.echo(f"{t}: " + ("not an SEC registrant / ticker not found" if n < 0 else f"{n} new fact rows"))
+
+
+@fetch_app.command("prices")
+def fetch_prices(tickers: list[str] = typer.Argument(None, help="default: live book + cybersecurity basket"),
+                 source: str = typer.Option("yfinance", help="yfinance | stooq")) -> None:
+    """Daily bars + splits/dividends. yfinance needs: pip install -e '.[data]'."""
+    from parallax.data import universe
+    from parallax.data.sources import prices
+    cache, store = _stores()
+    tk = tickers or sorted(set(universe.live_book()) | set(universe.basket("cybersecurity")))
+    if source == "stooq":
+        from parallax.data.sources.http import Fetcher
+        f = Fetcher()
+        try:
+            res = prices.fetch_stooq(tk, cache, store, f)
+        finally:
+            f.close()
+    else:
+        res = prices.fetch_yf(tk, cache, store)
+    for t, n in res.items():
+        typer.echo(f"{t}: " + ("no data" if n < 0 else f"{n} new rows"))
+    typer.echo("caveat: survivorship bias (no delisted names); personal research use only.")
+
+
+@fetch_app.command("options")
+def fetch_options(tickers: list[str] = typer.Argument(None, help="default: TLT IEF"),
+                  expiries: int = 8) -> None:
+    """Snapshot option chains now. Run once a day to build an implied-vol history."""
+    from parallax.data import universe
+    from parallax.data.sources import options
+    res = options.snapshot(tickers or universe.rates()["option_underlyings"], DATA, expiries)
+    for t, n in res.items():
+        typer.echo(f"{t}: {n} contracts snapshotted")
+
+
+@app.command("data-status")
+def data_status_cmd() -> None:
+    """Freshness and caveats for every dataset."""
+    from parallax.data.status import data_status
+    for r in data_status(DATA):
+        typer.echo(f"{r['dataset']:<14} rows={r['rows']:<9} series={r['series']:<5} last_obs={r['last_obs']} "
+                   f"last_known={r['last_known']}")
+        for c in r["caveats"]:
+            typer.echo(f"    - {c}")
