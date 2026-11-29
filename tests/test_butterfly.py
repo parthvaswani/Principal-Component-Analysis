@@ -72,3 +72,10 @@ def test_fi_ticket_is_research_only_and_never_executable():
     with pytest.raises(ValueError):
         FITicket(name="x", legs=[("2Y", 1.0)], dv01_target=10.0, rationale="", as_of=date(2024, 1, 1),
                  research_only=False)
+
+
+def test_flat_unmoving_curve_gives_no_pca_weights_instead_of_crashing():
+    days = [date(2020, 1, 1) + np.timedelta64(i, "D").astype(object) for i in range(300)]
+    w = pl.DataFrame({"obs_date": days, **{f"UST_PAR_{lab}": [4.0] * 300 for lab in LABELS}})
+    h = fly_history(w, ("2Y", "5Y", "10Y"), z_window=60, pca_window=60)
+    assert h["w_short_pca"].null_count() == 300 and (h["fly_bp"] == 0).all()

@@ -7,7 +7,7 @@ Each phase: plan → PM approval → tests first → implement → pytest + ruff
 3. **Equity PCA-regression RV.** ✅ PCA-regression s-scores with a Dickey-Fuller mean-reversion filter; live (frozen params) vs research (holdout-guarded) modes; cybersecurity peer valuation from XBRL (robust, leave-one-out). See docs/EQUITY_RV.md.
 4. **Backtester.** ✅ Event replay with next-open fills, the live risk engine, commissions/spread/borrow, corporate actions, fast = strict PIT paths, deflated Sharpe from the trial log, one-shot holdout-eval. First result: no edge after costs (docs/BACKTEST.md).
 5. **Fixed-income analytics.** ✅ Treasury bond maths matching real auction prices, curve bootstrap, key-rate durations, 50/50 and PCA butterflies, pre-registered curve-PCA out-of-sample test (weak, fragile reversion). FedInvest dropped (robots.txt). See docs/FIXED_INCOME.md.
-6. **Vol.** Bachelier/Black pricers, implied-vol solver, realized vol, implied-vs-realized (implied inputs manual).
+6. **Vol.** ✅ Bachelier/Black pricers and greeks, arbitrage-checked implied-vol solvers, realized-vol estimators, TLT/IEF snapshot surfaces, implied vs realized, hand-entered vols, daily-job template. See docs/VOL.md.
 7. **Analyst agent + news.** Cited theses, cybersecurity service classification from 10-K text, 8-K / press-release / GDELT ingestion, numeric-claim verifier.
 8. **Red team + quant researcher.** Red team on a different model family; quant researcher proposes hypotheses that only run through deterministic code and the registry.
 9. **PM cockpit.** Morning brief, decision journal, full UI, ticket queue.

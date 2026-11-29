@@ -37,14 +37,31 @@ def chain_rows(ticker: str, expiry: str, calls, puts, underlying: float | None, 
         "underlying": pl.Float64, "known_time": pl.Datetime("us", "UTC")})
 
 
-def snapshot(tickers: list[str], root: str | Path, n_expiries: int = 8) -> dict[str, int]:
+def choose_expiries(expiries: list[str], today: date, near_days: int = 45, max_days: int = 400,
+                    max_n: int = 20) -> list[str]:
+    """All expiries within `near_days`, plus standard monthlies (third Friday) out to `max_days`.
+
+    Taking only the first N expiries returns a cluster of weeklies and leaves no maturity past ~4
+    weeks, so a 30-day constant-maturity vol cannot be interpolated.
+    """
+    out = []
+    for e in sorted(expiries):
+        d = date.fromisoformat(e)
+        days = (d - today).days
+        monthly = d.weekday() == 4 and 15 <= d.day <= 21
+        if days <= near_days or (monthly and days <= max_days):
+            out.append(e)
+    return out[:max_n]
+
+
+def snapshot(tickers: list[str], root: str | Path, n_expiries: int = 20) -> dict[str, int]:
     import yfinance as yf
     written: dict[str, int] = {}
     for t in tickers:
         now = datetime.now(UTC)
         tk = yf.Ticker(t)
         frames = []
-        for exp in list(tk.options)[:n_expiries]:
+        for exp in choose_expiries(list(tk.options), now.date(), max_n=n_expiries):
             ch = tk.option_chain(exp)
             und = ch.underlying.get("regularMarketPrice") if isinstance(ch.underlying, dict) else None
             frames.append(chain_rows(t.upper(), exp, ch.calls, ch.puts, und, now))

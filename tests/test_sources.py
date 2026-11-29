@@ -183,3 +183,23 @@ def test_options_read_snapshots_point_in_time(tmp_path):
     options.chain_rows("TLT", "2026-12-04", calls, calls, 89.5, t2).write_parquet(d / "b.parquet")
     assert options.read_snapshots(tmp_path, "TLT", t1)["underlying"].unique().to_list() == [89.0]
     assert options.read_snapshots(tmp_path, "TLT", t2).height == 4
+
+
+def test_choose_expiries_spans_the_term_structure():
+    today = date(2026, 11, 29)
+    weeklies = [f"2026-12-{d:02d}" for d in (2, 4, 7, 9, 11, 14, 16, 18, 21, 23, 24, 28, 30)]
+    monthlies = ["2027-01-15", "2027-02-19", "2027-03-19", "2027-06-18", "2027-12-17", "2028-01-21"]
+    non_monthly_far = ["2027-01-29", "2027-02-26"]
+    got = options.choose_expiries(weeklies + monthlies + non_monthly_far, today, max_n=30)
+    assert set(weeklies) <= set(got)                                   # all near weeklies kept
+    assert {"2027-01-15", "2027-02-19", "2027-03-19", "2027-06-18", "2027-12-17"} <= set(got)
+    assert "2028-01-21" not in got and not set(non_monthly_far) & set(got)   # beyond 400d / non-monthly
+
+
+def test_filter_quotes_with_no_forwards_is_empty_not_a_crash():
+    from datetime import UTC, datetime
+
+    from parallax.vol.surface import FILTERS_DEFAULT, filter_quotes
+    calls = pd.DataFrame({"contractSymbol": ["X"], "strike": [90.0], "bid": [1.0], "ask": [1.2]})
+    df = options.chain_rows("TLT", "2026-12-24", calls, calls, 89.0, datetime(2026, 11, 28, tzinfo=UTC))
+    assert filter_quotes(df, datetime(2026, 11, 28, tzinfo=UTC), {}, FILTERS_DEFAULT).height == 0

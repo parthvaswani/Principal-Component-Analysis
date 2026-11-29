@@ -86,7 +86,10 @@ def fly_history(wide: pl.DataFrame, legs: tuple[str, str, str], z_window: int = 
         fit = fit_pca(win[:, keep], k=2, prev=prev if prev is not None and prev.shape[0] == len(keep) else None)
         prev = fit.loadings
         L = fit.loadings[[int(np.flatnonzero(keep == i)[0]) for i in ix]]
-        w = pca_weights(L)
+        try:
+            w = pca_weights(L)
+        except np.linalg.LinAlgError:          # degenerate window (e.g. curve did not move): no weights
+            continue
         ws[t], wl[t] = w["short"], w["long"]
     return pl.DataFrame({"obs_date": wide["obs_date"], "fly_bp": fly, "z": z, "w_short_pca": ws, "w_long_pca": wl},
                         nan_to_null=True)

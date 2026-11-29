@@ -200,7 +200,7 @@ def fetch_prices(tickers: list[str] = typer.Argument(None, help="default: live b
 
 @fetch_app.command("options")
 def fetch_options(tickers: list[str] = typer.Argument(None, help="default: TLT IEF"),
-                  expiries: int = 8) -> None:
+                  expiries: int = 20) -> None:
     """Snapshot option chains now. Run once a day to build an implied-vol history."""
     from parallax.data import universe
     from parallax.data.sources import options
@@ -453,3 +453,64 @@ def curve_oos() -> None:
                        f"half-life {v['half_life_obs']:.1f}")
     for c in res[0]["caveats"]:
         typer.echo(f"  - {c}")
+
+
+# ---------------------------------------------------------------- vol (Phase 6, research only)
+def _vol_cfg() -> dict:
+    return __import__("yaml").safe_load(Path("config/signals.yaml").read_text())["vol"]
+
+
+@app.command("vol-surface")
+def vol_surface(ticker: str = "TLT") -> None:
+    """Implied-vol smile and term structure from the latest option snapshot (Black-76, OTM only)."""
+    import polars as pl
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.data.sources.options import read_snapshots
+    from parallax.vol.compare import VOL_CAVEATS, _rate_fn
+    from parallax.vol.surface import FILTERS_DEFAULT, atm_vol, build_surface, constant_maturity_atm, skew
+    cfg = _vol_cfg()
+    snaps = read_snapshots(DATA, ticker, datetime.now(UTC))
+    if snaps.is_empty():
+        raise typer.Exit(f"no {ticker} snapshots: run `parallax fetch options`")
+    ts = snaps["known_time"].max()
+    rate, _ = _rate_fn(SeriesStore(DATA), ts)
+    if rate is None:
+        raise typer.Exit("no Treasury curve stored: run `parallax fetch treasury`")
+    s = build_surface(snaps.filter(pl.col("known_time") == ts), ts, rate,
+                      {**FILTERS_DEFAULT, **cfg["quote_filters"]}, cfg["parity_strikes"])
+    typer.echo(f"{ticker} snapshot {ts} | {s.quotes.height} OTM quotes kept | "
+               f"30d ATM vol {constant_maturity_atm(s, cfg['cm_days']):.2%}")
+    for e in sorted(s.forwards):
+        typer.echo(f"  {e}  F={s.forwards[e]:.2f}  ATM {atm_vol(s, e):.2%}  skew(-/+{cfg['skew_k']:.2f}) "
+                   f"{skew(s, e, cfg['skew_k']):+.2%}")
+    for c in VOL_CAVEATS:
+        typer.echo(f"  - {c}")
+
+
+@app.command("vol-compare")
+def vol_compare_cmd(ticker: str = "TLT") -> None:
+    """Implied vs realized vol per snapshot (price-vol space; approximate yield-vol view)."""
+    import polars as pl
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.vol.compare import VOL_CAVEATS, vol_compare
+    t = vol_compare(SeriesStore(DATA), DATA, ticker, _vol_cfg())
+    with pl.Config(tbl_cols=20, float_precision=4, tbl_width_chars=200):
+        typer.echo(t)
+    for c in VOL_CAVEATS:
+        typer.echo(f"  - {c}")
+
+
+@app.command("vol-manual-add")
+def vol_manual_add(instrument: str = typer.Option(..., help="e.g. 'swaption 1y10y'"),
+                   vol_bp: float = typer.Option(..., help="normal vol, bp/year"),
+                   obs_date: str = typer.Option(..., help="date the quote refers to, YYYY-MM-DD"),
+                   source: str = typer.Option(..., help="PUBLIC source you can cite (never employer data)")) -> None:
+    """Record a hand-entered implied vol, known from now on (cannot be backdated)."""
+    from datetime import date as _d
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.vol.manual import add_manual_vol
+    n = add_manual_vol(SeriesStore(DATA), instrument, vol_bp, _d.fromisoformat(obs_date), source)
+    typer.echo("recorded" if n else "already recorded (same value)")

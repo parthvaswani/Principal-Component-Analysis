@@ -30,7 +30,8 @@ src/parallax/
   research/     analyst + red-team agents, thesis schemas, citation check   (partial)
   data/         PIT Parquet store, raw cache, known_time rules, sources     (working + tested)
   signals/      equity PCA-regression RV, XBRL fundamentals + peer valuation (working + tested)
-  ui/           local Streamlit app                                          (Phase 1 shell)
+  vol/          Bachelier/Black, implied/realized vol, snapshot surfaces    (working + tested, research only)
+  ui/           local Streamlit app (all phases)
 tests/
 docs/          ARCHITECTURE, RISK_POLICY, ROADMAP, DATA_LIMITS, FIXED_INCOME_PCA
 ```
@@ -52,12 +53,13 @@ parallax valuation                 # cybersecurity peer valuation (after fetch e
 parallax backtest --basket live --scale small   # logged trial; see docs/BACKTEST.md
 parallax bond --coupon 4.25 --maturity 2034-11-15 --yield 4.30
 parallax flies && parallax curve-oos   # research only; see docs/FIXED_INCOME.md
+parallax vol-surface --ticker TLT && parallax vol-compare --ticker TLT   # see docs/VOL.md
 parallax ui                       # local research UI
 parallax kill "reason" ; parallax release
 ```
 
 ## Status
-See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data), 3 (equity relative value), 4 (backtester) and 5 (fixed-income analytics) are done.
+See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data), 3 (equity relative value), 4 (backtester), 5 (fixed-income analytics) and 6 (vol) are done.
 
 ## Disclaimer
 Research software, not investment advice. Managing outside capital may trigger adviser/fund

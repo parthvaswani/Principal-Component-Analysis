@@ -37,3 +37,17 @@ fixed_income:
     horizon: 20
     start: 2000-01-01
     end: 2024-12-31
+
+# Vol (Phase 6), pre-registered 2026-11-29 before any implied-vs-realized result was viewed.
+vol:
+  quote_filters:
+    min_days: 7
+    max_days: 400
+    max_rel_spread: 0.40       # (ask - bid) / mid
+    max_abs_log_moneyness: 0.30
+    otm_only: true             # American options: OTM quotes carry little early-exercise premium
+  parity_strikes: 6            # strikes nearest spot used for the put-call-parity forward (median)
+  cm_days: 30                  # constant-maturity ATM vol
+  skew_k: 0.10                 # skew = iv(k=-0.10) - iv(k=+0.10)
+  realized_windows: [20, 60]
+  yield_proxy: {TLT: 30Y, IEF: 10Y}   # APPROXIMATE duration-based price-vol -> yield-vol conversion

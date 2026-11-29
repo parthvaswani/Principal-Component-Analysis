@@ -119,3 +119,16 @@ def test_fixed_income_tab_with_stored_curve(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     assert any("research only" in w.value.lower() for w in at.warning)
     assert any(m.label == "Clean" for m in at.metric)
+
+
+def test_vol_tab_with_synthetic_snapshot(tmp_path, monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_vol_compare import _store
+    _store(tmp_path / "data")
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception, at.exception
+    _button(at, "Record vol").click().run()
+    assert any("source" in e.value.lower() for e in at.error)          # empty source is refused

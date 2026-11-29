@@ -8,3 +8,4 @@ state/KILL
 data_cache/
 state/book.yaml
 state/events.jsonl
+state/logs/

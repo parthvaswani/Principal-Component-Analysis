@@ -48,9 +48,80 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-tab_book, tab_ticket, tab_rv, tab_bt, tab_fi, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
-    ["Book & risk", "Ticket check", "Equity RV", "Backtest", "Fixed income", "Data", "Treasury curve PCA",
+tab_book, tab_ticket, tab_rv, tab_bt, tab_fi, tab_vol, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
+    ["Book & risk", "Ticket check", "Equity RV", "Backtest", "Fixed income", "Vol", "Data", "Treasury curve PCA",
      "Hypothesis log", "Status"])
+
+# ---------------------------------------------------------------- vol (Phase 6, research only)
+with tab_vol:
+    import yaml as _y6
+
+    from parallax.data.sources.options import read_snapshots
+    from parallax.vol.compare import VOL_CAVEATS, _rate_fn, vol_compare
+    from parallax.vol.implied import implied_vol_detail
+    from parallax.vol.manual import ManualVolError, add_manual_vol, manual_vols
+    from parallax.vol.pricing import bachelier, bachelier_greeks, black76, black76_greeks
+    from parallax.vol.surface import FILTERS_DEFAULT, build_surface, constant_maturity_atm
+
+    vcfg = _y6.safe_load((CONFIG / "signals.yaml").read_text())["vol"]
+    st.warning("Research only. Option snapshot history starts 2026-11-28, so implied-vs-realized needs months "
+               "of daily snapshots before it means anything.")
+    st.subheader("Pricer")
+    a, b, c, d, e, f = st.columns(6)
+    vm = a.selectbox("Model", ["black", "bachelier"])
+    vF = b.number_input("Forward", value=90.0 if vm == "black" else 4.00, format="%.4f")
+    vK = c.number_input("Strike", value=90.0 if vm == "black" else 4.00, format="%.4f")
+    vs = d.number_input("Vol (Black: decimal; Bachelier: same units as F)", value=0.15 if vm == "black" else 0.90,
+                        format="%.4f")
+    vT = e.number_input("Years", value=0.25, min_value=0.001, format="%.3f")
+    vk = f.selectbox("Type", ["call", "put"])
+    if vs > 0 and (vm == "bachelier" or (vF > 0 and vK > 0)):
+        pr = (black76 if vm == "black" else bachelier)(vF, vK, vs, vT, 1.0, vk)
+        g = (black76_greeks if vm == "black" else bachelier_greeks)(vF, vK, vs, vT, 1.0, vk)
+        cols = st.columns(5)
+        for col, (lab, val) in zip(cols, [("Price", pr), *g.items()], strict=True):
+            col.metric(lab.capitalize(), f"{val:.5f}")
+        px_in = st.number_input("Implied vol from a price", value=float(pr), format="%.5f")
+        iv, why = implied_vol_detail(px_in, vF, vK, vT, 1.0, vk, vm)
+        st.write(f"Implied vol: **{iv:.6f}**" if iv == iv else f"Implied vol: not defined ({why})")
+    for tk in ("TLT", "IEF"):
+        snaps = read_snapshots(DATA, tk, datetime.now(UTC))
+        if snaps.is_empty():
+            continue
+        ts = snaps["known_time"].max()
+        rate, _ = _rate_fn(SeriesStore(DATA), ts)
+        if rate is None:
+            st.info("No Treasury curve stored: run `parallax fetch treasury`.")
+            break
+        surf = build_surface(snaps.filter(pl.col("known_time") == ts), ts, rate,
+                             {**FILTERS_DEFAULT, **vcfg["quote_filters"]}, vcfg["parity_strikes"])
+        st.subheader(f"{tk} smile, snapshot {ts:%Y-%m-%d %H:%M} UTC · 30d ATM "
+                     f"{constant_maturity_atm(surf, vcfg['cm_days']):.2%}")
+        if surf.quotes.height:
+            sm = surf.quotes.filter(pl.col("iv").is_not_nan()).with_columns(pl.col("expiry").cast(pl.Utf8))
+            st.scatter_chart(sm.to_pandas(), x="k", y="iv", color="expiry")
+        cmp_ = vol_compare(SeriesStore(DATA), DATA, tk, vcfg)
+        if cmp_.height:
+            st.dataframe(cmp_.to_pandas(), hide_index=True)
+    st.subheader("Hand-entered implied vols (public sources only)")
+    with st.form("manual_vol"):
+        m1, m2, m3 = st.columns(3)
+        inst = m1.text_input("Instrument", "swaption 1y10y")
+        mv = m2.number_input("Normal vol (bp/yr)", value=90.0, min_value=0.0)
+        od = m3.date_input("Quote date", value=datetime.now(UTC).date())
+        src = st.text_input("Source (required: a public article or page you can cite)")
+        if st.form_submit_button("Record vol"):
+            try:
+                add_manual_vol(SeriesStore(DATA), inst, mv, od, src)
+                st.success("Recorded, known from now (cannot be backdated).")
+            except ManualVolError as err:
+                st.error(str(err))
+    mvs = manual_vols(SeriesStore(DATA), datetime.now(UTC))
+    if mvs.height:
+        st.dataframe(mvs.select("instrument", "obs_date", "value", "known_time", "source").to_pandas(),
+                     hide_index=True)
+    for cv6 in VOL_CAVEATS:
+        st.caption("• " + cv6)
 
 # ---------------------------------------------------------------- fixed income (Phase 5, research only)
 with tab_fi:
@@ -412,7 +483,7 @@ with tab_status:
 | Equity PCA-regression RV + cyber peer valuation | working (Phase 3) |
 | Backtester (costs, risk engine, deflated Sharpe, holdout-eval) | working (Phase 4) |
 | Bond maths, curve, KRDs, butterflies, curve-PCA OOS test | working (Phase 5, research only) |
-| Bachelier / Black, implied vs realized vol | Phase 6 |
+| Bachelier / Black, implied vs realized vol | working (Phase 6, research only) |
 | Analyst agent + news | Phase 7 |
 | Red team + quant researcher | Phase 8 |
 | Morning brief, journal, ticket queue | Phase 9 |
