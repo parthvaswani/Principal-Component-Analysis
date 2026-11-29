@@ -49,3 +49,25 @@ def test_data_tab_shows_status_and_caveats(tmp_path, monkeypatch):
     at = AppTest.from_file(str(APP), default_timeout=60).run()
     assert not at.exception, at.exception
     assert any("survivorship" in str(df.value).lower() for df in at.dataframe)
+
+
+def test_equity_rv_live_on_synthetic_universe(tmp_path, monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from equity_helpers import business_days, factor_market, price_rows, prices_from_returns
+
+    from parallax.data import universe
+    from parallax.data.series_store import SeriesStore
+    names = universe.live_book()
+    R, _, _ = factor_market(T=320, N=len(names), seed=2)
+    days = business_days(321)
+    from datetime import UTC, datetime
+    SeriesStore(tmp_path / "data").append("prices_yf", price_rows(prices_from_returns(R), names, days),
+                                          source="t", retrieved_at=datetime(2030, 1, 1, tzinfo=UTC))
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    _button(at, "Compute relative value").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert "research.signal_computed" in (tmp_path / "events.jsonl").read_text()

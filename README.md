@@ -20,7 +20,7 @@ tests (`tests/test_no_execution.py`) fail if anyone adds them.
 
 ## Layout
 ```
-config/        risk_limits, universe, factors, holdout, book.example
+config/        risk_limits, universe, factors, holdout, signals (frozen params), book.example
 src/parallax/
   core/         event schema + append-only event log (memory / JSONL / Postgres)
   risk/         deterministic ticket checks, drawdown ladder, kill switch   (working + tested)
@@ -29,6 +29,7 @@ src/parallax/
   fixed_income/ Treasury curve PCA rich/cheap                                (working + tested)
   research/     analyst + red-team agents, thesis schemas, citation check   (partial)
   data/         PIT Parquet store, raw cache, known_time rules, sources     (working + tested)
+  signals/      equity PCA-regression RV, XBRL fundamentals + peer valuation (working + tested)
   ui/           local Streamlit app                                          (Phase 1 shell)
 tests/
 docs/          ARCHITECTURE, RISK_POLICY, ROADMAP, DATA_LIMITS, FIXED_INCOME_PCA
@@ -46,12 +47,14 @@ parallax fetch treasury && parallax fetch fred && parallax fetch prices
 parallax fetch options            # run daily to build an implied-vol history
 export SEC_USER_AGENT='Your Name you@example.com' && parallax fetch edgar
 parallax data-status
+parallax rv --basket live          # frozen params; add --research --as-of YYYY-MM-DD to explore
+parallax valuation                 # cybersecurity peer valuation (after fetch edgar)
 parallax ui                       # local research UI
 parallax kill "reason" ; parallax release
 ```
 
 ## Status
-See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI) and 2 (point-in-time data) are done.
+See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data) and 3 (equity relative value) are done.
 
 ## Disclaimer
 Research software, not investment advice. Managing outside capital may trigger adviser/fund

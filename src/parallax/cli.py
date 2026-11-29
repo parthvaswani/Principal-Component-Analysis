@@ -213,3 +213,63 @@ def data_status_cmd() -> None:
                    f"last_known={r['last_known']}")
         for c in r["caveats"]:
             typer.echo(f"    - {c}")
+
+
+# ---------------------------------------------------------------- signals (Phase 3)
+def _rv_context():
+    from parallax.backtest.holdout import HoldoutGuard
+    from parallax.backtest.registry import HypothesisRegistry
+    from parallax.signals.pca_rv import RVParams
+    reg = HypothesisRegistry(STATE / "hypotheses.jsonl")
+    return HoldoutGuard.from_yaml("config/holdout.yaml", reg), reg, RVParams.from_yaml("config/signals.yaml")
+
+
+@app.command()
+def rv(basket: str = typer.Option("live", help="live | cybersecurity"),
+       research: bool = typer.Option(False, help="research mode: holdout-guarded, logged as a trial"),
+       as_of: str = typer.Option(None, help="research mode: YYYY-MM-DD (must be before the holdout)"),
+       window: int = None, k: int = None, entry: float = None) -> None:
+    """PCA-regression relative value for a basket. Live mode uses the frozen params in config/signals.yaml."""
+    from dataclasses import replace
+
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.data import universe
+    from parallax.data.series_store import SeriesStore
+    from parallax.signals.run import run_rv
+    guard, reg, frozen = _rv_context()
+    params = replace(frozen, **{n: v for n, v in (("window", window), ("k", k), ("entry", entry)) if v is not None})
+    ts = datetime.now(UTC)
+    if research:
+        if not as_of:
+            raise typer.BadParameter("research mode needs --as-of")
+        d = datetime.fromisoformat(as_of)
+        ts = datetime(d.year, d.month, d.day, 23, 59, tzinfo=UTC)
+    res = run_rv(SeriesStore(DATA), universe.basket_names(basket), ts, params,
+                 mode="research" if research else "live", guard=guard, registry=reg, frozen=frozen,
+                 log=JsonlEventLog(STATE / "events.jsonl"), basket=basket)
+    typer.echo(f"{res.mode.upper()} | basket={basket} | signal date {res.signal_date} | "
+               f"window {res.window_start}..{res.window_end} | {params}")
+    with __import__("polars").Config(tbl_rows=60, tbl_cols=12, float_precision=2):
+        typer.echo(res.table.sort("s_score", nulls_last=True))
+    for c in res.caveats:
+        typer.echo(f"  - {c}")
+
+
+@app.command()
+def valuation(basket: str = typer.Option("cybersecurity", help="research basket")) -> None:
+    """Peer-relative EV/Sales vs growth and FCF margin from SEC XBRL (needs `parallax fetch edgar`)."""
+    import polars as pl
+
+    from parallax.data import universe
+    from parallax.data.series_store import SeriesStore
+    from parallax.signals.fundamentals import InsufficientPeers
+    from parallax.signals.run import VALUATION_CAVEATS, run_valuation
+    min_peers = __import__("yaml").safe_load(Path("config/signals.yaml").read_text())["valuation"]["min_peers"]
+    try:
+        tab = run_valuation(SeriesStore(DATA), universe.basket_names(basket), datetime.now(UTC), min_peers)
+    except InsufficientPeers as e:
+        raise typer.Exit(f"{e}. Run `parallax fetch edgar` (needs SEC_USER_AGENT) first.") from e
+    with pl.Config(tbl_rows=60, tbl_cols=12, float_precision=2):
+        typer.echo(tab.sort("loo_premium", nulls_last=True))
+    for c in VALUATION_CAVEATS:
+        typer.echo(f"  - {c}")

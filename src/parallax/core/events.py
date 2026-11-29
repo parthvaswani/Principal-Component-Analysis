@@ -21,6 +21,7 @@ class EventType(StrEnum):
     TICKET_PROPOSED = "pm.ticket_proposed"    # ticket + deterministic risk verdict
     PM_DECISION = "pm.decision"               # your decision journal entries
     BOOK_SNAPSHOT = "pm.book_snapshot"        # positions as entered by the PM
+    SIGNAL_COMPUTED = "research.signal_computed"  # live-mode signal output
     RISK_DECISION = "risk.decision"
     KILL_SWITCH = "risk.kill_switch"
 

@@ -3,7 +3,7 @@
 sectors:
   av_software_platforms: [TSLA, GOOGL, MBLY, AUR, UBER]
   sensors_lidar_radar: [HSAI, OUST, AEVA]
-  compute_and_semis: [NVDA, QCOM, ON, AMBA, TSM]
+  compute_and_semis: [NVDA, QCOM, "ON", AMBA, TSM]   # quote ON: YAML reads bare ON as true
   robotaxi_china_adr: [PONY, WRD, XPEV]
   robotics_automation: [SYM, TER, ROK, CGNX, ISRG, SERV]
   tier1_auto_suppliers: [APTV]

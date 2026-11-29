@@ -1,0 +1,10 @@
+# FROZEN parameters for LIVE mode. Pre-registered 2026-11-28 before any results were viewed.
+# Changing these = a new hypothesis: try it in research mode first (logged), then commit here.
+pca_rv:
+  window: 252              # trading days of returns
+  k: 2                     # PCA components (market + sector; more is mostly noise in small baskets)
+  entry: 1.25              # |s-score| for a cheap/rich label
+  max_half_life_days: 30.0 # slower residuals are labelled "not mean-reverting"
+  adf_crit: -2.87          # Dickey-Fuller 5%: added 2026-11-28 before any real-data run (36% -> 5% false positives on random walks)
+valuation:
+  min_peers: 6

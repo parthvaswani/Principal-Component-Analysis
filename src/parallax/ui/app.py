@@ -7,10 +7,11 @@ to the hypothesis registry), and engage (not release) the kill switch.
 from __future__ import annotations
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+import polars as pl
 import streamlit as st
 
 from parallax.backtest.holdout import HoldoutGuard
@@ -46,8 +47,71 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-tab_book, tab_ticket, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
-    ["Book & risk", "Ticket check", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+tab_book, tab_ticket, tab_rv, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
+    ["Book & risk", "Ticket check", "Equity RV", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+
+# ---------------------------------------------------------------- equity RV (Phase 3)
+with tab_rv:
+    from dataclasses import replace as _replace
+
+    from parallax.data import universe
+    from parallax.signals.fundamentals import InsufficientPeers
+    from parallax.signals.pca_rv import RVParams
+    from parallax.signals.run import VALUATION_CAVEATS, run_rv, run_valuation
+
+    frozen = RVParams.from_yaml(CONFIG / "signals.yaml")
+    bk_label = st.selectbox("Basket", ["Physical AI / AV (live book)", "Cybersecurity (research)"])
+    bk = "live" if bk_label.startswith("Physical") else "cybersecurity"
+    mode = st.radio("Mode", ["Live: latest data, frozen params", "Research: past date, any params (logged)"],
+                    horizontal=True)
+    research = mode.startswith("Research")
+    params = frozen
+    as_of_ts = datetime.now(UTC)
+    if research:
+        a, b, c, d = st.columns(4)
+        rdate = a.date_input("As of (before holdout)", value=guard.start - timedelta(days=1),
+                             max_value=guard.start - timedelta(days=1))
+        params = _replace(frozen, window=int(b.number_input("Window", 60, 750, frozen.window)),
+                          k=int(c.number_input("k", 1, 5, frozen.k)),
+                          entry=float(d.number_input("Entry |s|", 0.5, 3.0, frozen.entry, 0.05)))
+        as_of_ts = datetime(rdate.year, rdate.month, rdate.day, 23, 59, tzinfo=UTC)
+        st.caption("Each research run is logged as a hypothesis trial.")
+    else:
+        st.caption(f"Frozen params (config/signals.yaml): {frozen}")
+    if st.button("Compute relative value"):
+        try:
+            res = run_rv(SeriesStore(DATA), universe.basket_names(bk), as_of_ts, params,
+                         mode="research" if research else "live", guard=guard, registry=registry,
+                         frozen=frozen, log=events, basket=bk)
+            st.session_state["rv"] = (bk, res)
+        except Exception as e:  # shown to the PM, not swallowed
+            st.error(f"{type(e).__name__}: {e}")
+    got = st.session_state.get("rv")
+    if got and got[0] == bk:
+        res = got[1]
+        grp = universe.groups(bk)
+        st.write(f"**{res.mode.upper()}** · signal date **{res.signal_date}** · window "
+                 f"{res.window_start} → {res.window_end}")
+        st.dataframe(res.table.with_columns(
+            pl.col("ticker").replace_strict(grp, default="").alias("group")).sort("s_score", nulls_last=True)
+            .to_pandas(), hide_index=True)
+        for cv in res.caveats:
+            st.caption("• " + cv)
+    if bk == "cybersecurity":
+        st.subheader("Peer valuation (SEC XBRL)")
+        if st.button("Compute peer valuation"):
+            try:
+                vt = run_valuation(SeriesStore(DATA), universe.basket_names(bk), datetime.now(UTC))
+                svc = universe.groups(bk)
+                st.dataframe(vt.with_columns(pl.col("ticker").replace_strict(svc, default="").alias("service"))
+                             .sort("loo_premium", nulls_last=True).to_pandas(), hide_index=True)
+            except InsufficientPeers as e:
+                st.warning(f"{e}. Run `parallax fetch edgar` with SEC_USER_AGENT set.")
+        for cv in VALUATION_CAVEATS:
+            st.caption("• " + cv)
+        st.caption("• 'Service' is a fixed tag from config/universe.yaml. Cited explanations from 10-K text "
+                   "and news come in Phase 7.")
+
 
 # ---------------------------------------------------------------- data
 with tab_data:
@@ -216,7 +280,7 @@ with tab_status:
 | Hypothesis registry + locked holdout | working, tested |
 | Treasury curve PCA | working on synthetic / uploaded CSV |
 | PIT data: Treasury, FRED, EDGAR/XBRL, prices, option snapshots | working (Phase 2) |
-| Equity PCA-regression RV (AV + cybersecurity) | Phase 3 |
+| Equity PCA-regression RV + cyber peer valuation | working (Phase 3) |
 | Backtester | Phase 4 |
 | DV01 / duration / convexity / KRDs / butterflies | Phase 5 |
 | Bachelier / Black, implied vs realized vol | Phase 6 |
