@@ -24,7 +24,7 @@ config/        risk_limits, universe, factors, holdout, signals (frozen params),
 src/parallax/
   core/         event schema + append-only event log (memory / JSONL / Postgres)
   risk/         deterministic ticket checks, drawdown ladder, kill switch   (working + tested)
-  pm/           tickets (propose/export), book loader, journal, morning brief (brief = stub)
+  pm/           morning brief, ticket queue, book editor, journal, attribution (working + tested)
   backtest/     registry, holdout guard, cost model, simulated account, replay engine (working + tested)
   fixed_income/ bond maths, curve + KRDs, butterflies, curve PCA + OOS test (working + tested, research only)
   research/     analyst, red team (Ollama), quant researcher, verifiers     (working + tested)
@@ -57,12 +57,14 @@ parallax vol-surface --ticker TLT && parallax vol-compare --ticker TLT   # see d
 parallax fetch filings && parallax fetch news && parallax analyst CRWD --yes   # paid; docs/RESEARCH.md
 parallax red-team <thesis_id>          # local Ollama; docs/RED_TEAM_QUANT.md
 parallax quant propose --yes && parallax quant approve <id> && parallax quant run <id>
+parallax brief                    # morning brief (also the first UI tab)
+parallax queue build && parallax queue list
 parallax ui                       # local research UI
 parallax kill "reason" ; parallax release
 ```
 
 ## Status
-See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data), 3 (equity relative value), 4 (backtester), 5 (fixed-income analytics), 6 (vol), 7 (analyst agent) and 8 (red team + quant researcher) are done.
+See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data), 3 (equity relative value), 4 (backtester), 5 (fixed-income analytics), 6 (vol), 7 (analyst agent), 8 (red team + quant researcher) and 9 (PM cockpit) are done: all nine phases.
 
 ## Disclaimer
 Research software, not investment advice. Managing outside capital may trigger adviser/fund

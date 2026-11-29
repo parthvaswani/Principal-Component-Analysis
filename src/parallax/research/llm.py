@@ -186,3 +186,13 @@ class OllamaClient:
         usage = {"input_tokens": int(r.prompt_eval_count or 0), "output_tokens": int(r.eval_count or 0)}
         return LLMResult(_parse(text), text, getattr(r, "model", self.model) or self.model, usage, 0.0,
                          getattr(r, "done_reason", "stop") or "stop")
+
+
+def ollama_reachable(host: str = "http://localhost:11434") -> bool:
+    """True if a local Ollama server answers (used only for the setup checklist)."""
+    try:
+        import ollama
+        ollama.Client(host=host, timeout=1.0).list()
+        return True
+    except Exception:  # noqa: BLE001  not installed, not running, or refused: all mean "not ready"
+        return False

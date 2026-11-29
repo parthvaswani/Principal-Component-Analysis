@@ -33,10 +33,15 @@ def init_db() -> None:
 
 
 @app.command()
-def brief() -> None:
-    """Print the morning brief."""
+def brief(save: bool = typer.Option(True, help="also write state/briefs/YYYY-MM-DD.md")) -> None:
+    """Print the deterministic morning brief."""
     from parallax.pm.morning_brief import build
-    typer.echo(build())
+    text, _ = build(_brief_ctx())
+    typer.echo(text)
+    if save:
+        out = STATE / "briefs" / f"{datetime.now(UTC):%Y-%m-%d}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text)
 
 
 @app.command()
@@ -796,3 +801,93 @@ def quant_memo(proposal_ids: list[str], yes: bool = typer.Option(False, "--yes")
         typer.echo(r.note.model_dump_json(indent=2))
     for x in r.reasons:
         typer.echo(f"  - {x}")
+
+
+# ---------------------------------------------------------------- PM cockpit (Phase 9)
+queue_app = typer.Typer(help="Ticket queue: drafts -> accept/dismiss -> export for manual entry -> placed.")
+app.add_typer(queue_app, name="queue")
+journal_app = typer.Typer(help="Decision journal.")
+app.add_typer(journal_app, name="journal")
+
+
+def setup_status() -> dict:
+    from parallax.pm.setup import setup_status as _s
+    return _s("config")
+
+
+def _brief_ctx():
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.data import universe
+    from parallax.data.docstore import DocStore
+    from parallax.data.series_store import SeriesStore
+    from parallax.pm.book import load_book
+    from parallax.pm.morning_brief import BriefContext
+    from parallax.risk.limits import Limits
+    return BriefContext(store=SeriesStore(DATA), docs=DocStore(DATA), log=JsonlEventLog(STATE / "events.jsonl"),
+                        book=load_book(_book_path()), limits=Limits.from_yaml("config/risk_limits.yaml"),
+                        kill=KillSwitch(STATE / "KILL"), now=datetime.now(UTC), state_dir=STATE,
+                        basket=universe.live_book(), env=setup_status(), data_root=DATA)
+
+
+def _queue():
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.pm.queue import TicketQueue
+    from parallax.risk.engine import RiskEngine
+    from parallax.risk.limits import Limits
+    return TicketQueue(STATE / "queue.jsonl", JsonlEventLog(STATE / "events.jsonl"),
+                       RiskEngine(Limits.from_yaml("config/risk_limits.yaml"), KillSwitch(STATE / "KILL")))
+
+
+@queue_app.command("build")
+def queue_build() -> None:
+    """Draft entries from verified theses and exits for expired horizons (all risk-checked)."""
+    from parallax.data.series_store import SeriesStore
+    from parallax.pm.book import load_book
+    ids = _queue().build(SeriesStore(DATA), load_book(_book_path()), datetime.now(UTC), 0.025)
+    typer.echo(f"{len(ids)} new draft(s)")
+    queue_list()
+
+
+@queue_app.command("list")
+def queue_list() -> None:
+    for d in _queue().all():
+        t = d["ticket"]
+        typer.echo(f"{d['id']}  {d['status']:<9} {d['kind']:<5} {t['side']} {t['qty']:g} {t['symbol']} "
+                   f"@ {t['ref_price']:.2f}  risk={'ok' if d['risk']['approved'] else '; '.join(d['risk']['reasons'])}")
+
+
+@queue_app.command("accept")
+def queue_accept(draft_id: str, rationale: str = typer.Option(..., help="why, written before the outcome")) -> None:
+    _queue().accept(draft_id, rationale)
+    typer.echo("accepted")
+
+
+@queue_app.command("dismiss")
+def queue_dismiss(draft_id: str, reason: str = typer.Option(...)) -> None:
+    _queue().dismiss(draft_id, reason)
+    typer.echo("dismissed")
+
+
+@queue_app.command("export")
+def queue_export(draft_ids: list[str]) -> None:
+    """Print accepted tickets as CSV for manual entry at your broker."""
+    typer.echo(_queue().export(draft_ids))
+
+
+@queue_app.command("placed")
+def queue_placed(draft_id: str, price: float = typer.Option(...), qty: float = typer.Option(...)) -> None:
+    """Record that YOU placed this at your broker. Then update your book (UI Book tab)."""
+    _queue().mark_placed(draft_id, price, qty)
+    typer.echo("recorded; remember to update your book")
+
+
+@journal_app.command("review")
+def journal_review() -> None:
+    """EX-POST outcomes of your decisions (5/21/63 sessions later), including red-team overrides."""
+    import polars as pl
+
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.data.series_store import SeriesStore
+    from parallax.pm.journal import outcome_review
+    with pl.Config(tbl_rows=100, tbl_cols=12, float_precision=3):
+        typer.echo(outcome_review(JsonlEventLog(STATE / "events.jsonl"), SeriesStore(DATA), datetime.now(UTC)))

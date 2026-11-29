@@ -157,3 +157,26 @@ def test_quant_lab_and_ticket_tab_render_without_api(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     assert _button(at, "Propose (paid)").disabled
     assert not any(c.label == "Red-team review done" for c in at.checkbox)   # status comes from the log now
+
+
+def test_brief_is_first_tab_and_queue_journal_render(tmp_path, monkeypatch):
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception, at.exception
+    assert at.tabs[0].label == "Brief"
+    assert any("morning brief" in m.value.lower() for m in at.markdown)
+    _button(at, "Build drafts").click().run()
+    assert not at.exception, at.exception
+
+
+def test_book_editor_saves_and_logs(tmp_path, monkeypatch):
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    box = next(t for t in at.text_area if t.label.startswith("Positions"))
+    box.set_value("AEVA 100 12.5")
+    _button(at, "Save book").click().run()
+    assert not at.exception, at.exception
+    assert "AEVA" in (tmp_path / "book.yaml").read_text()
+    assert "pm.book_snapshot" in (tmp_path / "events.jsonl").read_text()

@@ -48,9 +48,87 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-(tab_book, tab_ticket, tab_research, tab_quant, tab_rv, tab_bt, tab_fi, tab_vol, tab_data, tab_curve, tab_hyp,
- tab_status) = st.tabs(["Book & risk", "Ticket check", "Research", "Quant lab", "Equity RV", "Backtest",
-                        "Fixed income", "Vol", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+(tab_brief, tab_queue, tab_book, tab_research, tab_quant, tab_journal, tab_ticket, tab_rv, tab_bt, tab_fi,
+ tab_vol, tab_data, tab_curve, tab_hyp, tab_status) = st.tabs(
+    ["Brief", "Queue", "Book & risk", "Research", "Quant lab", "Journal", "Ticket check", "Equity RV", "Backtest",
+     "Fixed income", "Vol", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+
+from parallax.data import universe as _u9  # noqa: E402
+from parallax.pm.setup import setup_status  # noqa: E402
+
+env9 = setup_status(CONFIG)
+
+# ---------------------------------------------------------------- morning brief (Phase 9)
+with tab_brief:
+    from parallax.data.docstore import DocStore as _DS9
+    from parallax.pm.morning_brief import BriefContext, build
+
+    brief_text, _ = build(BriefContext(store=SeriesStore(DATA), docs=_DS9(DATA), log=events, book=book,
+                                       limits=limits, kill=kill, now=datetime.now(UTC), state_dir=STATE,
+                                       basket=_u9.live_book(), env=env9, config_dir=CONFIG, data_root=DATA))
+    st.markdown(brief_text)
+    st.download_button("Download brief (.md)", brief_text, file_name=f"brief_{datetime.now(UTC):%Y-%m-%d}.md")
+
+# ---------------------------------------------------------------- ticket queue (Phase 9)
+with tab_queue:
+    from parallax.pm.queue import TicketQueue
+
+    tq = TicketQueue(STATE / "queue.jsonl", events, RiskEngine(limits, kill))
+    st.write("Drafts come from verified theses (entries) and expired thesis horizons (exits); every draft is "
+             "risk-checked. Systematic signals are watch-only. You place every trade yourself.")
+    if st.button("Build drafts"):
+        n9 = tq.build(SeriesStore(DATA), book, datetime.now(UTC), 0.025)
+        st.success(f"{len(n9)} new draft(s)")
+    items = tq.all()
+    if items:
+        st.dataframe(pd.DataFrame([{"id": d["id"], "status": d["status"], "kind": d["kind"],
+                                    "ticket": f"{d['ticket']['side']} {d['ticket']['qty']:g} {d['ticket']['symbol']}"
+                                              f" @ {d['ticket']['ref_price']:.2f}",
+                                    "risk": "ok" if d["risk"]["approved"] else "; ".join(d["risk"]["reasons"]),
+                                    "note": d["note"]} for d in reversed(items)]), hide_index=True)
+        drafted = [d["id"] for d in items if d["status"] == "drafted"]
+        if drafted:
+            with st.form("q_decide"):
+                qd = st.selectbox("Draft", drafted)
+                why9 = st.text_input("Your reason (written before the outcome)")
+                c9a, c9b = st.columns(2)
+                acc, dis = c9a.form_submit_button("Accept"), c9b.form_submit_button("Dismiss")
+            if acc or dis:
+                try:
+                    (tq.accept if acc else tq.dismiss)(qd, why9)
+                    st.rerun()
+                except (ValueError, PermissionError) as e:
+                    st.error(str(e))
+        ready = [d["id"] for d in items if d["status"] in ("accepted", "exported")]
+        if ready:
+            st.download_button("Export accepted tickets (CSV for manual entry)", tq.export(ready),
+                               file_name="tickets.csv")
+            with st.form("q_placed"):
+                qp = st.selectbox("Mark as placed by you", ready)
+                p1, p2 = st.columns(2)
+                fpx = p1.number_input("Fill price", min_value=0.01, value=1.0)
+                fq = p2.number_input("Quantity", min_value=0.0, value=1.0)
+                if st.form_submit_button("Record placement"):
+                    tq.mark_placed(qp, fpx, fq)
+                    st.success("Recorded. Update your book in the Book & risk tab.")
+    else:
+        st.info("Queue is empty.")
+
+# ---------------------------------------------------------------- decision journal (Phase 9)
+with tab_journal:
+    from parallax.pm.journal import outcome_review
+
+    st.write("Every accept, dismiss, override and placement, with the reason you wrote at the time. Outcome columns "
+             "are EX-POST (they use later prices) and are for learning only.")
+    rev9 = outcome_review(events, SeriesStore(DATA), datetime.now(UTC))
+    if rev9.height:
+        st.dataframe(rev9.to_pandas(), hide_index=True)
+        ov = rev9.filter(pl.col("action") == "override_red_team")
+        if ov.height:
+            st.caption(f"Red-team overrides: {ov.height}; average direction-adjusted 21-session return "
+                       f"{ov['EXPOST_dir_ret_21d'].drop_nulls().mean() or 0:.2%} (ex-post)")
+    else:
+        st.info("No decisions logged yet.")
 
 # ---------------------------------------------------------------- quant lab (Phase 8)
 with tab_quant:
@@ -543,6 +621,29 @@ with tab_book:
         st.info("No positions in the book file.")
     st.subheader("Limits (config/risk_limits.yaml)")
     st.dataframe(pd.DataFrame([{"limit": k, "value": v} for k, v in vars(limits).items()]), hide_index=True)
+    st.subheader("Update your book (from your broker statement)")
+    with st.form("book_edit"):
+        cash9 = st.number_input("Cash", value=float(book.cash))
+        cur_pos = "\n".join(f"{s_} {q_:g} {book.prices.get(s_, 0.0):g}" for s_, q_ in book.positions.items())
+        pos_text = st.text_area("Positions: one per line as TICKER SHARES PRICE (shares negative for shorts)",
+                                cur_pos)
+        h1, h2 = st.columns(2)
+        hwm9 = h1.number_input("High-water mark", value=float(book.high_water_mark))
+        dsn9 = h2.number_input("NAV at start of day", value=float(book.day_start_nav))
+        if st.form_submit_button("Save book"):
+            from parallax.pm.book import update_book
+            from parallax.risk.types import Portfolio as _P
+            try:
+                pos9, px9 = {}, {}
+                for ln in pos_text.splitlines():
+                    if ln.strip():
+                        tk_, q_, p_ = ln.split()
+                        pos9[tk_.upper()], px9[tk_.upper()] = float(q_), float(p_)
+                d9 = update_book(STATE / "book.yaml", _P(cash=cash9, positions=pos9, prices=px9,
+                                                         high_water_mark=hwm9, day_start_nav=dsn9), events)
+                st.success(f"Saved. Changes: {d9 or 'none'}")
+            except ValueError as e:
+                st.error(f"Could not save: {e} (format: TICKER SHARES PRICE)")
     st.subheader("Kill switch")
     if not kill.engaged:
         reason = st.text_input("Reason", key="kill_reason")
@@ -669,6 +770,12 @@ with tab_hyp:
 
 # ---------------------------------------------------------------- status
 with tab_status:
+    st.subheader("Setup checklist")
+    for k_, lab_ in {"SEC_USER_AGENT": "SEC_USER_AGENT set in your shell (filings)",
+                     "ANTHROPIC_API_KEY": "Anthropic API key (analyst, quant researcher)",
+                     "ollama": "Ollama running locally (red team)",
+                     "daily_job": "Daily data job installed"}.items():
+        st.write(("✅ " if env9[k_] else "⬜ ") + lab_)
     st.markdown("""
 | Area | Status |
 |---|---|
@@ -682,7 +789,7 @@ with tab_status:
 | Bachelier / Black, implied vs realized vol | working (Phase 6, research only) |
 | Analyst agent (cited theses, service profiles) + filings/headlines | working (Phase 7) |
 | Red team (local Ollama) + quant researcher (menu, approvals, caps) | working (Phase 8) |
-| Morning brief, journal, ticket queue | Phase 9 |
+| Morning brief, ticket queue, book editor, decision journal | working (Phase 9) |
 """)
     st.caption("Free data limits: see docs/DATA_LIMITS.md. Fixed-income tickets are research-only at this size.")
 
