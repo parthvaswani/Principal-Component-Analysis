@@ -79,6 +79,8 @@ def ticket_check(symbol: str, side: str, qty: float, price: float,
 def curve_pca(csv_path: str = typer.Argument(None, help="Yield-curve CSV; omit to use synthetic demo data"),
               window: int = 250, k: int = 3, lookback: int = 20, threshold: float = 2.0) -> None:
     """Run the yield-curve PCA study and print rich/cheap flags (research output, not orders)."""
+    import numpy as np
+
     from parallax.backtest.registry import HypothesisRegistry
     from parallax.fixed_income.pca_curve import (
         cumulative_residual,
@@ -99,9 +101,12 @@ def curve_pca(csv_path: str = typer.Argument(None, help="Yield-curve CSV; omit t
     reg = HypothesisRegistry(STATE / "hypotheses.jsonl")
     reg.register("curve_pca", {"window": window, "k": k, "lookback": lookback, "threshold": threshold},
                  dataset=dataset)
-    c = cumulative_residual(rolling_residuals(y, window, k), lookback)
+    resid = rolling_residuals(y, window, k)
+    c = cumulative_residual(resid, lookback)
     z = zscore(c, window)
-    typer.echo("half-life (obs): " + ", ".join(f"{t}={half_life(c[:, j]):.1f}" for j, t in enumerate(tenors)))
+    full = np.cumsum(np.nan_to_num(resid), axis=0)[window + 1:]   # half-life of the FULL running sum, not the
+    typer.echo("half-life (obs): " + ", ".join(                    # rolling sum (which always looks reverting)
+        f"{t}={half_life(full[:, j]):.1f}" for j, t in enumerate(tenors)))
     flags = rich_cheap(z[-1], tenors, threshold)
     typer.echo("flags: " + (str(flags) if flags else "none above threshold"))
     typer.echo("A half-life under ~1 day is bid/ask-like noise, not a tradeable dislocation.")
@@ -147,7 +152,7 @@ def fetch_fred(series: list[str] = typer.Argument(None, help="FRED ids; default 
     from parallax.data.sources import fred
     from parallax.data.sources.http import Fetcher
     cache, store = _stores()
-    f = Fetcher()
+    f = Fetcher(min_interval_s=1.0)                    # FRED robots.txt: Crawl-delay: 1
     try:
         n = fred.fetch(series or universe.rates()["fred_series"], cache, store, f)
     finally:
@@ -334,3 +339,117 @@ def holdout_eval_cmd(reason: str = typer.Option(..., help="why you are spending 
                        limits=limits, guard=guard, registry=reg, results_path=STATE / "backtests.jsonl",
                        basket=f"{basket}|{scale}")
     _print_bt(res)
+
+
+# ---------------------------------------------------------------- fixed income (Phase 5, research only)
+def _fi_cfg() -> dict:
+    return __import__("yaml").safe_load(Path("config/signals.yaml").read_text())["fixed_income"]
+
+
+@app.command()
+def bond(coupon: float = typer.Option(..., help="annual coupon, percent (4.25)"),
+         maturity: str = typer.Option(..., help="YYYY-MM-DD"),
+         yld: float = typer.Option(None, "--yield", help="yield, percent"),
+         price: float = typer.Option(None, help="clean price per 100 (instead of --yield)"),
+         settle: str = typer.Option(None, help="settlement date (default: next Fed business day)"),
+         dated: str = typer.Option(None, help="dated date (default: 10y before maturity)"),
+         convention: str = typer.Option("treasury", help="treasury | street")) -> None:
+    """Bond calculator: price/yield, accrued, durations, DV01, convexity, key-rate durations."""
+    from datetime import date as _d
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.fixed_income import bonds as B
+    from parallax.fixed_income.curve import build_curve, key_rate_durations
+    from parallax.fixed_income.data import latest_curve, par_wide
+    mat = _d.fromisoformat(maturity)
+    s = _d.fromisoformat(settle) if settle else B.settlement_date(_d.today())
+    b = B.Bond(coupon / 100, mat, _d.fromisoformat(dated) if dated else B.add_months(mat, -120))
+    if (yld is None) == (price is None):
+        raise typer.BadParameter("give exactly one of --yield or --price")
+    y = yld / 100 if yld is not None else B.yield_from_price(b, price, s, convention)
+    clean = B.price_from_yield(b, y, s, convention)
+    typer.echo(f"settle {s}  convention {convention}")
+    ai = B.accrued(b, s)
+    for k, v in (("yield %", y * 100), ("clean", clean), ("accrued", ai), ("dirty", clean + ai),
+                 ("macaulay dur", B.macaulay_duration(b, y, s, convention)),
+                 ("modified dur", B.modified_duration(b, y, s, convention)),
+                 ("DV01 / 100", B.dv01(b, y, s, convention)), ("DV01 / $1mm", B.dv01(b, y, s, convention) * 1e4),
+                 ("convexity", B.convexity(b, y, s, convention))):
+        typer.echo(f"  {k:<14} {v:,.6f}")
+    w = par_wide(SeriesStore(DATA), datetime.now(UTC), _fi_cfg()["tenors"])
+    if w.height:
+        d, ten, par = latest_curve(w)
+        krd = key_rate_durations(b, s, build_curve(ten, par))
+        typer.echo(f"key-rate durations on the {d} par curve: " + ", ".join(f"{k}y={v:.3f}" for k, v in krd.items()))
+
+
+@app.command()
+def flies() -> None:
+    """Treasury butterflies on the par curve: level, z, 50/50 and PCA weights, roll-down. Research only."""
+    from parallax.data.series_store import SeriesStore
+    from parallax.fixed_income.butterfly import (
+        FI_CAVEATS,
+        FITicket,
+        fly_history,
+        rolldown_bp,
+        tenor_dv01,
+        tenor_years,
+        weights_5050,
+    )
+    from parallax.fixed_income.data import par_wide
+    cfg = _fi_cfg()
+    w = par_wide(SeriesStore(DATA), datetime.now(UTC), cfg["tenors"])
+    if not w.height:
+        raise typer.Exit("no Treasury curve stored: run `parallax fetch treasury`")
+    last = w.drop_nulls().tail(1).to_dicts()[0]
+    curve = {tenor_years(k): v for k, v in last.items() if k != "obs_date"}
+    h = cfg["rolldown_months"] / 12
+    for legs in cfg["flies"]:
+        hist = fly_history(w, tuple(legs), cfg["fly_z_window"], cfg["pca_window"]).drop_nulls()
+        r = hist.tail(1).to_dicts()[0]
+        name = "s".join(lab.removesuffix("Y") for lab in legs) + "s"
+        typer.echo(f"\n{name} fly on {r['obs_date']}: {r['fly_bp']:+.1f}bp  z={r['z']:+.2f}")
+        rd = [rolldown_bp(curve, tenor_years(lab), h) for lab in legs]
+        for label, ws, wl in (("50/50 DV01", *[weights_5050()[k] for k in ("short", "long")]),
+                              ("PCA (level+slope neutral)", r["w_short_pca"], r["w_long_pca"])):
+            roll = ws * rd[0] + rd[1] + wl * rd[2]
+            typer.echo(f"  {label:<26} wings {ws:+.2f}/{wl:+.2f} DV01 per body DV01 | "
+                       f"{cfg['rolldown_months']}m roll-down {roll:+.2f}bp (body-DV01 units)")
+        dv = {lab: tenor_dv01(tenor_years(lab), curve[tenor_years(lab)] / 100) for lab in legs}
+        t = FITicket(name, [(legs[0], -0.5), (legs[1], 1.0), (legs[2], -0.5)], dv01_target=10.0,
+                     rationale=f"z={r['z']:+.2f}", as_of=r["obs_date"])
+        typer.echo("  per $10/bp body (50/50): " + ", ".join(
+            f"{lab} {wt * 10 / dv[lab] * 1e6:+,.0f} face" for lab, wt in t.legs)
+            + " | micro yield futures: " + ", ".join(f"{k} {v:+.1f}" for k, v in t.micro_yield_futures_lots().items()))
+    for c in FI_CAVEATS:
+        typer.echo(f"  - {c}")
+
+
+@app.command("curve-oos")
+def curve_oos() -> None:
+    """Pre-registered out-of-sample test: does the curve-PCA residual revert? Logged trials, pre-holdout."""
+    import json
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.fixed_income.curve_oos import run_oos
+    from parallax.fixed_income.data import par_wide
+    cfg = _fi_cfg()
+    o = cfg["curve_oos"]
+    guard, reg, _ = _rv_context()
+    w = par_wide(SeriesStore(DATA), datetime.now(UTC), cfg["oos_tenors"], o["start"], o["end"]).drop_nulls()
+    y = w.drop("obs_date").to_numpy()
+    tenors = [c.removeprefix("UST_PAR_") for c in w.columns[1:]]
+    res = run_oos(y, tenors, w["obs_date"].to_list(), windows=o["windows"], k=o["k"], lookback=o["lookback"],
+                  horizon=o["horizon"], guard=guard, registry=reg, dataset="treasury_par")
+    with (STATE / "curve_oos.jsonl").open("a") as f:
+        for r in res:
+            f.write(json.dumps(r, default=str) + "\n")
+    for r in res:
+        p = r["pooled"]
+        typer.echo(f"\nwindow={r['params']['window']} (trial #{r['trial_id']}): pooled reversion IC "
+                   f"{p['reversion_ic']:+.3f}, t={p['t_stat']:+.2f}, n={p['n_nonoverlap']}")
+        for t, v in r["per_tenor"].items():
+            typer.echo(f"  {t:<4} IC {v['reversion_ic']:+.3f}  t {v['t_stat']:+.2f}  "
+                       f"half-life {v['half_life_obs']:.1f}")
+    for c in res[0]["caveats"]:
+        typer.echo(f"  - {c}")

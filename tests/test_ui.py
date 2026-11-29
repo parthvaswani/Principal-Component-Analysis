@@ -96,3 +96,26 @@ def test_backtest_tab_runs_on_synthetic_universe(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
     assert (tmp_path / "backtests.jsonl").exists() and "pca_rv_backtest" in (tmp_path / "hypotheses.jsonl").read_text()
+
+
+def test_fixed_income_tab_with_stored_curve(tmp_path, monkeypatch):
+    from datetime import UTC, date, datetime, timedelta
+
+    import polars as pl
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.fixed_income.synthetic import make_curve
+    labels = ["3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]
+    y = make_curve(T=600)
+    days = [date(2020, 1, 1) + timedelta(days=i) for i in range(600)]
+    rows = [(f"UST_PAR_{lab}", d, float(y[i, j]), datetime(2030, 1, 1, tzinfo=UTC))
+            for i, d in enumerate(days) for j, lab in enumerate(labels)]
+    SeriesStore(tmp_path / "data").append("treasury_par", pl.DataFrame(
+        rows, schema=["series", "obs_date", "value", "known_time"], orient="row"), source="t",
+        retrieved_at=datetime(2030, 1, 1, tzinfo=UTC))
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception, at.exception
+    assert any("research only" in w.value.lower() for w in at.warning)
+    assert any(m.label == "Clean" for m in at.metric)

@@ -20,3 +20,20 @@ backtest:
   scales:
     small: {start_nav: 15000, fractional: false}     # what the PM could actually trade
     large: {start_nav: 1000000, fractional: true}    # scale-free view of the strategy
+
+# Fixed income (Phase 5), pre-registered 2026-11-29 before any real-data evaluation. Research only.
+fixed_income:
+  tenors: [3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y, 30Y]
+  oos_tenors: [3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y]   # 30Y excluded: not issued 2002-2006
+  flies: [[2Y, 5Y, 10Y], [5Y, 10Y, 30Y]]
+  spreads: [[2Y, 10Y]]
+  fly_z_window: 250
+  pca_window: 250            # loadings for PCA-weighted flies
+  rolldown_months: 3
+  curve_oos:
+    windows: [120, 250]      # the whole grid: 2 trials
+    k: 3
+    lookback: 20
+    horizon: 20
+    start: 2000-01-01
+    end: 2024-12-31

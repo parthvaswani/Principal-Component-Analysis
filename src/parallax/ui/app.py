@@ -10,6 +10,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import polars as pl
 import streamlit as st
@@ -47,9 +48,86 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-tab_book, tab_ticket, tab_rv, tab_bt, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
-    ["Book & risk", "Ticket check", "Equity RV", "Backtest", "Data", "Treasury curve PCA", "Hypothesis log",
-     "Status"])
+tab_book, tab_ticket, tab_rv, tab_bt, tab_fi, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
+    ["Book & risk", "Ticket check", "Equity RV", "Backtest", "Fixed income", "Data", "Treasury curve PCA",
+     "Hypothesis log", "Status"])
+
+# ---------------------------------------------------------------- fixed income (Phase 5, research only)
+with tab_fi:
+    import json as _json
+
+    import yaml as _yaml
+
+    from parallax.fixed_income import bonds as FB
+    from parallax.fixed_income.butterfly import FI_CAVEATS, fly_history, rolldown_bp, tenor_years
+    from parallax.fixed_income.curve import build_curve, key_rate_durations
+    from parallax.fixed_income.data import latest_curve, par_wide
+
+    st.warning("Research only: fixed-income ideas are never executable at this account size.")
+    fic = _yaml.safe_load((CONFIG / "signals.yaml").read_text())["fixed_income"]
+    fw = par_wide(SeriesStore(DATA), datetime.now(UTC), fic["tenors"])
+    st.subheader("Bond calculator")
+    a, b, c, d, e = st.columns(5)
+    cpn = a.number_input("Coupon %", 0.0, 20.0, 4.25, 0.125)
+    mat = b.date_input("Maturity", value=datetime(2034, 11, 15).date())
+    yv = c.number_input("Yield %", -1.0, 30.0, 4.30, 0.01)
+    stl = d.date_input("Settle", value=FB.settlement_date(datetime.now(UTC).date()))
+    conv = e.selectbox("Convention", ["treasury", "street"])
+    try:
+        bd = FB.Bond(cpn / 100, mat, FB.add_months(mat, -120))
+        y0 = yv / 100
+        cl = FB.price_from_yield(bd, y0, stl, conv)
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Clean", f"{cl:.4f}")
+        m2.metric("Accrued", f"{FB.accrued(bd, stl):.4f}")
+        m3.metric("Mod. duration", f"{FB.modified_duration(bd, y0, stl, conv):.3f}")
+        m4.metric("DV01 / $1mm", f"${FB.dv01(bd, y0, stl, conv) * 1e4:,.0f}")
+        m5.metric("Convexity", f"{FB.convexity(bd, y0, stl, conv):.1f}")
+        if fw.height:
+            cd, ten, par = latest_curve(fw)
+            krd = key_rate_durations(bd, stl, build_curve(ten, par))
+            st.caption(f"Key-rate durations on the {cd} par curve (sum = effective duration)")
+            st.bar_chart(pd.DataFrame({"key tenor (y)": [str(k) for k in krd], "KRD": list(krd.values())}),
+                         x="key tenor (y)", y="KRD")
+    except ValueError as err:
+        st.error(str(err))
+    if fw.height:
+        cd, ten, par = latest_curve(fw)
+        cv = build_curve(ten, par)
+        tt = np.linspace(0.5, 30, 60)
+        st.subheader(f"Curve on {cd}: par, zero, 6m forward")
+        st.line_chart(pd.DataFrame({"years": tt, "par %": cv.par_at(tt) * 100,
+                                    "zero %": [cv.zero(x) * 100 for x in tt],
+                                    "6m forward %": [cv.forward(x, x + 0.5) * 100 for x in tt]}), x="years")
+        st.subheader("Butterflies")
+        curve_pts = {tenor_years(k): v for k, v in fw.drop_nulls().tail(1).to_dicts()[0].items() if k != "obs_date"}
+        rows = []
+        for legs in fic["flies"]:
+            hist = fly_history(fw, tuple(legs), fic["fly_z_window"], fic["pca_window"]).drop_nulls()
+            if not hist.height:
+                continue
+            r = hist.tail(1).to_dicts()[0]
+            rd = [rolldown_bp(curve_pts, tenor_years(lab), fic["rolldown_months"] / 12) for lab in legs]
+            rows.append({"fly": "/".join(legs), "date": r["obs_date"], "level bp": r["fly_bp"], "z": r["z"],
+                         "PCA wings": f"{r['w_short_pca']:+.2f} / {r['w_long_pca']:+.2f}",
+                         "roll-down 50/50 bp": -0.5 * rd[0] + rd[1] - 0.5 * rd[2]})
+            st.line_chart(hist.select("obs_date", "fly_bp").tail(750).to_pandas(), x="obs_date", y="fly_bp")
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+    else:
+        st.info("No Treasury curve stored yet: run `parallax fetch treasury`.")
+    oos_path = STATE / "curve_oos.jsonl"
+    st.subheader("Curve-PCA residual: out-of-sample reversion test")
+    if oos_path.exists():
+        res = [_json.loads(x) for x in oos_path.read_text().splitlines() if x.strip()]
+        st.dataframe(pd.DataFrame([{"trial": r["trial_id"], "window": r["params"]["window"],
+                                    "pooled IC": r["pooled"]["reversion_ic"], "pooled t": r["pooled"]["t_stat"],
+                                    "period": f"{r['params']['start']} to {r['params']['end']}"} for r in res]),
+                     hide_index=True)
+        st.caption("Pooled t ignores cross-tenor correlation (divide by roughly 3 for 9 related tenors).")
+    else:
+        st.caption("Not run yet. It is a logged, pre-registered test: `parallax curve-oos` in a terminal.")
+    for cv_ in FI_CAVEATS:
+        st.caption("• " + cv_)
 
 # ---------------------------------------------------------------- backtest (Phase 4)
 with tab_bt:
@@ -290,10 +368,12 @@ with tab_curve:
             st.stop()
         rec = registry.register("curve_pca", {"window": int(window), "k": int(k), "lookback": int(lookback),
                                               "threshold": float(thr)}, dataset=dataset)
-        cres = cumulative_residual(rolling_residuals(y, int(window), int(k)), int(lookback))
+        resid = rolling_residuals(y, int(window), int(k))
+        cres = cumulative_residual(resid, int(lookback))
         z = zscore(cres, int(window))
+        full = np.cumsum(np.nan_to_num(resid), axis=0)[int(window) + 1:]   # full running sum, not rolling
         st.session_state["curve"] = dict(tenors=tenors, z=z, dates=dates, rec=rec,
-                                         hl=[half_life(cres[:, j]) for j in range(len(tenors))],
+                                         hl=[half_life(full[:, j]) for j in range(len(tenors))],
                                          flags=rich_cheap(z[-1], tenors, float(thr)))
     res = st.session_state.get("curve")
     if res:
@@ -331,7 +411,7 @@ with tab_status:
 | PIT data: Treasury, FRED, EDGAR/XBRL, prices, option snapshots | working (Phase 2) |
 | Equity PCA-regression RV + cyber peer valuation | working (Phase 3) |
 | Backtester (costs, risk engine, deflated Sharpe, holdout-eval) | working (Phase 4) |
-| DV01 / duration / convexity / KRDs / butterflies | Phase 5 |
+| Bond maths, curve, KRDs, butterflies, curve-PCA OOS test | working (Phase 5, research only) |
 | Bachelier / Black, implied vs realized vol | Phase 6 |
 | Analyst agent + news | Phase 7 |
 | Red team + quant researcher | Phase 8 |

@@ -6,7 +6,7 @@ Each phase: plan → PM approval → tests first → implement → pytest + ruff
 2. **Point-in-time data layer.** ✅ Treasury par curve, FRED H.15, EDGAR submissions + XBRL, yfinance bars + splits/dividends, daily TLT/IEF option snapshots; immutable raw cache; Parquet store with vintages. (FedInvest moved to Phase 5.)
 3. **Equity PCA-regression RV.** ✅ PCA-regression s-scores with a Dickey-Fuller mean-reversion filter; live (frozen params) vs research (holdout-guarded) modes; cybersecurity peer valuation from XBRL (robust, leave-one-out). See docs/EQUITY_RV.md.
 4. **Backtester.** ✅ Event replay with next-open fills, the live risk engine, commissions/spread/borrow, corporate actions, fast = strict PIT paths, deflated Sharpe from the trial log, one-shot holdout-eval. First result: no edge after costs (docs/BACKTEST.md).
-5. **Fixed-income analytics.** Bond pricing, DV01, duration, convexity, key-rate durations, DV01-neutral butterflies, curve PCA on real data.
+5. **Fixed-income analytics.** ✅ Treasury bond maths matching real auction prices, curve bootstrap, key-rate durations, 50/50 and PCA butterflies, pre-registered curve-PCA out-of-sample test (weak, fragile reversion). FedInvest dropped (robots.txt). See docs/FIXED_INCOME.md.
 6. **Vol.** Bachelier/Black pricers, implied-vol solver, realized vol, implied-vs-realized (implied inputs manual).
 7. **Analyst agent + news.** Cited theses, cybersecurity service classification from 10-K text, 8-K / press-release / GDELT ingestion, numeric-claim verifier.
 8. **Red team + quant researcher.** Red team on a different model family; quant researcher proposes hypotheses that only run through deterministic code and the registry.

@@ -8,7 +8,9 @@
 2. Loadings at day *t* are fit only on the trailing window ending at *t-1* (no look-ahead; enforced by a test that perturbs the future and asserts the past doesn't move).
 3. Residual = the part of each tenor's move the 3 factors can't explain.
 4. Cumulative residual over a lookback, z-scored against trailing history, flags rich/cheap tenors.
-5. AR(1) half-life tests whether the residual actually mean-reverts.
+5. AR(1) half-life of the FULL running residual tests whether it actually mean-reverts. (A rolling
+   sum of noise always looks mean-reverting, so its half-life is not evidence; fixed in Phase 5,
+   see docs/FIXED_INCOME.md.)
 
 ## What the tests prove (and don't)
 - Proves: variance structure recovered, orthonormal loadings, stable signs, **no look-ahead**, injected dislocations detected, half-life estimator accurate.
