@@ -220,4 +220,10 @@ def build(c: BriefContext) -> tuple[str, dict]:
     for section in (_book, _monitor, _pipeline, _rates, _health):
         section(c, lines, data)
         lines.append("")
-    return "\n".join(lines), data
+    out = []                       # Markdown: plain lines become paragraphs; list items stay tight
+    for i, ln in enumerate(lines):
+        out.append(ln)
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if ln and not (ln.startswith(("-", "  ")) and nxt.startswith(("-", "  "))):
+            out.append("")
+    return "\n".join(out).rstrip() + "\n", data
