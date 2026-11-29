@@ -40,3 +40,52 @@ def log_returns(wide: pl.DataFrame, names: list[str]) -> tuple[list, np.ndarray]
     with np.errstate(invalid="ignore", divide="ignore"):
         R = np.log(P[1:] / P[:-1])
     return wide["obs_date"].to_list()[1:], R
+
+
+def raw_panel(store: SeriesStore, names: list[str], ts: datetime, field: str = "close") -> pl.DataFrame:
+    """Wide obs_date x names of RAW (unadjusted) bar values known by ts."""
+    a = store.as_of(BARS, ts, [f"{n}|{field}" for n in names])
+    if a.is_empty():
+        return pl.DataFrame({"obs_date": [], **{n: [] for n in names}},
+                            schema={"obs_date": pl.Date, **{n: pl.Float64 for n in names}})
+    w = a.with_columns(pl.col("series").str.split("|").list.get(0).alias("t")).pivot(
+        on="t", index="obs_date", values="value").sort("obs_date")
+    for n in names:
+        if n not in w.columns:
+            w = w.with_columns(pl.lit(None, dtype=pl.Float64).alias(n))
+    return w.select(["obs_date", *names])
+
+
+def actions_by_day(store: SeriesStore, names: list[str], ts: datetime) -> tuple[dict, dict]:
+    """({date: {name: split_ratio}}, {date: {name: dividend}}) for actions known by ts."""
+    splits: dict = {}
+    divs: dict = {}
+    for r in store.as_of("corp_actions", ts).iter_rows(named=True):
+        n, kind = r["series"].split("|")
+        if n in names:
+            (splits if kind == "split" else divs).setdefault(r["obs_date"], {})[n] = r["value"]
+    return splits, divs
+
+
+def basket_returns(store: SeriesStore, names: list[str], ts: datetime):
+    """Point-in-time total log returns from raw closes and ex-date actions known by ts.
+
+    r[t] = log(C[t] * split[t] / (C[t-1] - div[t])): identical to differencing prices back-adjusted
+    as of ts, but each return depends only on (C[t-1], C[t], actions on t), so it is exactly the
+    same whatever later actions are known. Returns (return_dates, R, price_dates).
+    """
+    w = raw_panel(store, names, ts, "close")
+    splits, divs = actions_by_day(store, names, ts)
+    dates = w["obs_date"].to_list()
+    C = w.select(names).to_numpy().astype(float)
+    ratio = np.ones_like(C)
+    div = np.zeros_like(C)
+    col = {n: j for j, n in enumerate(names)}
+    for i, d in enumerate(dates):
+        for n, r in splits.get(d, {}).items():
+            ratio[i, col[n]] = r
+        for n, v in divs.get(d, {}).items():
+            div[i, col[n]] = v
+    with np.errstate(invalid="ignore", divide="ignore"):
+        R = np.log(C[1:] * ratio[1:] / (C[:-1] - div[1:]))
+    return dates[1:], R, dates

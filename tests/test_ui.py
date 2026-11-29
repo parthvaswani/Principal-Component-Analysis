@@ -71,3 +71,28 @@ def test_equity_rv_live_on_synthetic_universe(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
     assert "research.signal_computed" in (tmp_path / "events.jsonl").read_text()
+
+
+def test_backtest_tab_runs_on_synthetic_universe(tmp_path, monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from datetime import UTC, datetime
+
+    from equity_helpers import business_days, factor_market
+    from test_backtest import ohlc_rows
+
+    from parallax.data import universe
+    from parallax.data.series_store import SeriesStore
+    names = universe.live_book()
+    R, _, _ = factor_market(T=300, N=len(names), seed=2)
+    import numpy as np
+    C = 50 * np.exp(np.vstack([np.zeros(len(names)), np.cumsum(R, axis=0)]))
+    SeriesStore(tmp_path / "data").append("prices_yf", ohlc_rows(C, names, business_days(301)), source="t",
+                                          retrieved_at=datetime(2030, 1, 1, tzinfo=UTC))
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    _button(at, "Run backtest").click().run()
+    assert not at.exception, at.exception
+    assert not at.error, [e.value for e in at.error]
+    assert (tmp_path / "backtests.jsonl").exists() and "pca_rv_backtest" in (tmp_path / "hypotheses.jsonl").read_text()

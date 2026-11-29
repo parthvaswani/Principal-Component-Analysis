@@ -16,7 +16,7 @@ from parallax.core.events import Event, EventType
 from parallax.data.series_store import SeriesStore
 
 from .pca_rv import RVParams, signal_table
-from .returns import adjusted_closes, log_returns
+from .returns import basket_returns
 
 Mode = Literal["live", "research"]
 
@@ -46,13 +46,12 @@ def run_rv(store: SeriesStore, names: list[str], as_of: datetime, params: RVPara
     if mode == "live" and params != frozen:
         raise ValueError("live mode requires the frozen params in config/signals.yaml; "
                          "try other params in research mode (logged as a trial)")
-    wide = adjusted_closes(store, names, as_of)
-    dates, R = log_returns(wide, names)
+    dates, R, price_dates = basket_returns(store, names, as_of)
     if len(dates) < params.window:
         raise ValueError(f"only {len(dates)} return days known by {as_of}; window is {params.window}")
     t = len(dates) - 1
     window_dates = dates[t - params.window + 1:t + 1]
-    window_with_base = wide["obs_date"].to_list()[t - params.window + 1:t + 2]
+    window_with_base = price_dates[t - params.window + 1:t + 2]
     if mode == "research":
         guard.assert_research_safe(window_with_base)
     table = signal_table(R, names, t, params)

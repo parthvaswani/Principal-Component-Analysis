@@ -8,3 +8,15 @@ pca_rv:
   adf_crit: -2.87          # Dickey-Fuller 5%: added 2026-11-28 before any real-data run (36% -> 5% false positives on random walks)
 valuation:
   min_peers: 6
+
+# Backtest rules, pre-registered 2026-11-29 before any backtest was run (Phase 4 plan, PM-approved).
+backtest:
+  exit_long: -0.50          # close a long when s rises above this
+  exit_short: 0.75          # close a short when s falls below this
+  exit_on_invalid: true     # close if the name stops passing the mean-reversion filter
+  position_pct: 0.025       # of NAV per name (below the 3% red-team threshold)
+  fill: next_open           # never fill at the close that produced the signal
+  end: 2024-12-31           # last backtest day (day before the locked holdout)
+  scales:
+    small: {start_nav: 15000, fractional: false}     # what the PM could actually trade
+    large: {start_nav: 1000000, fractional: true}    # scale-free view of the strategy

@@ -1,0 +1,8 @@
+# Backtest cost model (pre-registered 2026-11-29). Placeholders where noted: fill from your broker.
+commission_per_share: 0.005     # IBKR Fixed-style
+commission_min: 1.00
+commission_max_pct: 0.01        # cap at 1% of trade value
+half_spread_floor_bps: 2.0      # floor on the Corwin-Schultz half-spread estimate
+spread_lookback_days: 20        # trailing days of the high/low spread estimator
+borrow_default_annual: 0.005    # general-collateral fee for shorts
+borrow_overrides: {}            # e.g. {OUST: 0.08, AEVA: 0.15}  <- PLACEHOLDER: enter from your broker

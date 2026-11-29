@@ -188,3 +188,15 @@ def test_mean_reversion_filter_power_on_true_ou():
         f = ou_fit(x)
         hits += f.mean_reverting and f.half_life_days <= P.max_half_life_days and f.adf_t < P.adf_crit
     assert hits / 300 >= 0.9
+
+
+def test_basket_returns_match_back_adjusted_price_returns(tmp_path):
+    from parallax.signals.returns import adjusted_closes, basket_returns, log_returns
+    store, names, days, _ = _store(tmp_path, split=(3, 380, 2.0))
+    store.append("corp_actions", pl.DataFrame({"series": [f"{names[5]}|div"], "obs_date": [days[300]],
+                                               "value": [0.4], "known_time": [kt.corporate_action(days[300])]}),
+                 source="t", retrieved_at=after_close(days[-1]))
+    ts = after_close(days[-1])
+    d1, R1, _ = basket_returns(store, names, ts)
+    d2, R2 = log_returns(adjusted_closes(store, names, ts), names)
+    assert d1 == d2 and np.allclose(R1, R2, atol=1e-12, equal_nan=True)

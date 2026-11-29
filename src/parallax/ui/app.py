@@ -47,8 +47,57 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-tab_book, tab_ticket, tab_rv, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
-    ["Book & risk", "Ticket check", "Equity RV", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+tab_book, tab_ticket, tab_rv, tab_bt, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
+    ["Book & risk", "Ticket check", "Equity RV", "Backtest", "Data", "Treasury curve PCA", "Hypothesis log",
+     "Status"])
+
+# ---------------------------------------------------------------- backtest (Phase 4)
+with tab_bt:
+    from parallax.backtest.costs import CostModel
+    from parallax.backtest.engine import BTParams, run_backtest
+    from parallax.data import universe as _u
+    from parallax.signals.pca_rv import RVParams as _RVP
+
+    st.write("Replays the PCA-RV signal with the frozen parameters, realistic costs and the same risk engine. "
+             "Every run is logged as a hypothesis trial and counted in the deflated Sharpe.")
+    a, b, c = st.columns(3)
+    bt_basket = a.selectbox("Basket ", ["live", "cybersecurity"], key="bt_basket")
+    bt_scale = b.selectbox("Scale", ["small", "large"], key="bt_scale",
+                           format_func=lambda x: "$15k, whole shares" if x == "small" else "$1M, fractional")
+    btp = BTParams.from_yaml(CONFIG / "signals.yaml", bt_scale)
+    bt_end = c.date_input("Last day (before holdout)", value=min(btp.end, guard.start - timedelta(days=1)),
+                          max_value=guard.start - timedelta(days=1), key="bt_end")
+    if st.button("Run backtest"):
+        try:
+            res = run_backtest(SeriesStore(DATA), _u.basket_names(bt_basket), end=bt_end,
+                               rv=_RVP.from_yaml(CONFIG / "signals.yaml"), bt=btp,
+                               costs=CostModel.from_yaml(CONFIG / "costs.yaml"), limits=limits, guard=guard,
+                               registry=registry, results_path=STATE / "backtests.jsonl",
+                               basket=f"{bt_basket}|{bt_scale}")
+            st.session_state["bt"] = res
+        except Exception as e:  # shown to the PM, not swallowed
+            st.error(f"{type(e).__name__}: {e}")
+    res = st.session_state.get("bt")
+    if res:
+        m = res.metrics
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Sharpe", f"{m['sharpe']:.2f}")
+        k2.metric("Deflated Sharpe", f"{m['dsr']:.2f}", help=f"{m['n_trials']} variants tried so far")
+        k3.metric("Max drawdown", f"{m['max_drawdown']:.1%}")
+        k4.metric("Ann. return", f"{m['ann_return']:.1%}")
+        k5.metric("Cost drag / yr", f"{m['cost_drag_ann']:.1%}")
+        st.line_chart(res.daily.select("date", "nav").to_pandas(), x="date", y="nav")
+        st.dataframe(pd.DataFrame([{"metric": k, "value": v} for k, v in m.items()]), hide_index=True)
+        if res.trades.height:
+            with st.expander(f"{res.trades.height} simulated fills"):
+                st.dataframe(res.trades.to_pandas(), hide_index=True)
+        if res.rejections:
+            with st.expander(f"{len(res.rejections)} risk-engine rejections"):
+                st.dataframe(pd.DataFrame(res.rejections), hide_index=True)
+        for cv in res.caveats:
+            st.caption("• " + cv)
+    st.caption("Holdout evaluation is CLI-only and one-shot: `parallax holdout-eval --reason ... "
+               "--i-understand-this-burns-the-holdout`.")
 
 # ---------------------------------------------------------------- equity RV (Phase 3)
 with tab_rv:
@@ -281,7 +330,7 @@ with tab_status:
 | Treasury curve PCA | working on synthetic / uploaded CSV |
 | PIT data: Treasury, FRED, EDGAR/XBRL, prices, option snapshots | working (Phase 2) |
 | Equity PCA-regression RV + cyber peer valuation | working (Phase 3) |
-| Backtester | Phase 4 |
+| Backtester (costs, risk engine, deflated Sharpe, holdout-eval) | working (Phase 4) |
 | DV01 / duration / convexity / KRDs / butterflies | Phase 5 |
 | Bachelier / Black, implied vs realized vol | Phase 6 |
 | Analyst agent + news | Phase 7 |

@@ -273,3 +273,64 @@ def valuation(basket: str = typer.Option("cybersecurity", help="research basket"
         typer.echo(tab.sort("loo_premium", nulls_last=True))
     for c in VALUATION_CAVEATS:
         typer.echo(f"  - {c}")
+
+
+# ---------------------------------------------------------------- backtest (Phase 4)
+def _bt_inputs(scale: str):
+    from parallax.backtest.costs import CostModel
+    from parallax.backtest.engine import BTParams
+    from parallax.risk.limits import Limits
+    return (BTParams.from_yaml("config/signals.yaml", scale), CostModel.from_yaml("config/costs.yaml"),
+            Limits.from_yaml("config/risk_limits.yaml"))
+
+
+def _print_bt(res) -> None:
+    m = res.metrics
+    typer.echo(f"PIT path: {res.pit_mode} | {res.daily['date'].min()} .. {res.daily['date'].max()} "
+               f"| trial #{m['trial_id']}")
+    for k in ("start_nav", "end_nav", "total_return", "ann_return", "sharpe", "max_drawdown", "psr", "dsr",
+              "n_trials", "n_trades", "round_trips", "hit_rate", "avg_holding_days", "turnover_ann", "total_costs",
+              "cost_drag_ann", "avg_gross_pct", "avg_net_pct", "n_rejections", "n_skipped"):
+        v = m[k]
+        typer.echo(f"  {k:<18} {v:,.4f}" if isinstance(v, float) else f"  {k:<18} {v}")
+    for c in res.caveats:
+        typer.echo(f"  - {c}")
+
+
+@app.command()
+def backtest(basket: str = typer.Option("live", help="live | cybersecurity"),
+             scale: str = typer.Option("small", help="small ($15k, whole shares) | large ($1M, fractional)"),
+             start: str = typer.Option(None, help="first trading day YYYY-MM-DD (default: first full window)"),
+             end: str = typer.Option(None, help="last day (default: config backtest.end, before the holdout)")) -> None:
+    """Backtest the PCA-RV signal with frozen params. Logged as a hypothesis trial; respects the holdout."""
+    from datetime import date as _date
+
+    from parallax.backtest.engine import run_backtest
+    from parallax.data import universe
+    from parallax.data.series_store import SeriesStore
+    guard, reg, rvp = _rv_context()
+    btp, costs, limits = _bt_inputs(scale)
+    res = run_backtest(SeriesStore(DATA), universe.basket_names(basket),
+                       end=_date.fromisoformat(end) if end else btp.end, rv=rvp, bt=btp, costs=costs, limits=limits,
+                       guard=guard, registry=reg, results_path=STATE / "backtests.jsonl",
+                       start=_date.fromisoformat(start) if start else None, basket=f"{basket}|{scale}")
+    _print_bt(res)
+
+
+@app.command("holdout-eval")
+def holdout_eval_cmd(reason: str = typer.Option(..., help="why you are spending the holdout now"),
+                     basket: str = "live", scale: str = "small",
+                     i_understand_this_burns_the_holdout: bool = typer.Option(
+                         False, "--i-understand-this-burns-the-holdout")) -> None:
+    """ONE-SHOT test on the locked holdout with frozen params. Permanently burns the holdout."""
+    if not i_understand_this_burns_the_holdout:
+        raise typer.Exit("Refusing: add --i-understand-this-burns-the-holdout. You only get to do this once.")
+    from parallax.backtest.engine import holdout_eval
+    from parallax.data import universe
+    from parallax.data.series_store import SeriesStore
+    guard, reg, rvp = _rv_context()
+    btp, costs, limits = _bt_inputs(scale)
+    res = holdout_eval(SeriesStore(DATA), universe.basket_names(basket), reason=reason, rv=rvp, bt=btp, costs=costs,
+                       limits=limits, guard=guard, registry=reg, results_path=STATE / "backtests.jsonl",
+                       basket=f"{basket}|{scale}")
+    _print_bt(res)
