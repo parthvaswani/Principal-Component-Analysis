@@ -40,3 +40,12 @@ def test_llm_sdk_only_in_the_llm_client_module():
             continue
         for m in _imports(f):
             assert m.split(".")[0] != "anthropic", f"{f}: imports {m} (only research/llm.py may)"
+
+
+def test_ollama_sdk_only_in_the_llm_client_module():
+    allowed = SRC / "research" / "llm.py"
+    for f in SRC.rglob("*.py"):
+        if f == allowed:
+            continue
+        for m in _imports(f):
+            assert m.split(".")[0] != "ollama", f"{f}: imports {m} (only research/llm.py may)"

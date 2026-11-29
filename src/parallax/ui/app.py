@@ -48,9 +48,76 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-(tab_book, tab_ticket, tab_research, tab_rv, tab_bt, tab_fi, tab_vol, tab_data, tab_curve, tab_hyp,
- tab_status) = st.tabs(["Book & risk", "Ticket check", "Research", "Equity RV", "Backtest", "Fixed income", "Vol",
-                        "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+(tab_book, tab_ticket, tab_research, tab_quant, tab_rv, tab_bt, tab_fi, tab_vol, tab_data, tab_curve, tab_hyp,
+ tab_status) = st.tabs(["Book & risk", "Ticket check", "Research", "Quant lab", "Equity RV", "Backtest",
+                        "Fixed income", "Vol", "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+
+# ---------------------------------------------------------------- quant lab (Phase 8)
+with tab_quant:
+    import yaml as _y8
+
+    from parallax.research.quant import QuantLab, past_results
+
+    qcfg = _y8.safe_load((CONFIG / "research.yaml").read_text())
+    qq = qcfg["quant"]
+
+    class _LazyClaude:                      # the paid client is only built when the PM asks for proposals
+        model, family = qq["model"], "anthropic"
+
+        def complete_json(self, *a):
+            from parallax.research.llm import AnthropicClient
+            return AnthropicClient(qq["model"], qq["effort"]).complete_json(*a)
+
+    from parallax.research.llm import SpendGuard as _SG
+    qlab = QuantLab(STATE / "quant.jsonl", _LazyClaude(), events,
+                    _SG(STATE / "llm_spend.jsonl", qcfg["spend_guard"]["max_calls_per_day"],
+                        qcfg["spend_guard"]["max_usd_per_day"]),
+                    holdout_start=guard.start, batch_cap=qq["batch_cap"], monthly_cap=qq["monthly_cap"])
+    past8 = past_results(STATE / "backtests.jsonl", STATE / "hypotheses.jsonl")
+    n_bt = len({r["params_sha256"] for r in registry.rows() if r["name"] == "pca_rv_backtest"})
+    st.write(f"The quant researcher proposes variants from a fixed menu; you approve; deterministic code runs "
+             f"them. Distinct backtest variants tried so far: **{n_bt}** (each one raises the deflated-Sharpe bar). "
+             f"Caps: {qq['batch_cap']} per batch, {qq['monthly_cap']} runs per month. No holdout access.")
+    okq = st.checkbox("I understand 'Propose' calls the Anthropic API on my account.", key="q_ok")
+    if st.button("Propose (paid)", disabled=not okq):
+        try:
+            past_rows = [{"trial": r["trial_id"], **{k: r["params"].get(k) for k in ("basket", "window", "entry")},
+                          **{k: r["metrics"].get(k) for k in ("sharpe", "dsr")}} for r in past8[-30:]]
+            qlab.propose(f"Past backtest trials (pre-holdout only): {past_rows}")
+        except Exception as e:  # shown to the PM (e.g. missing API key)
+            st.error(f"{type(e).__name__}: {e}")
+    props = qlab.all()
+    if props:
+        st.dataframe(pd.DataFrame([{"id": p_["id"], "status": p_["status"],
+                                    "kind": (p_["params"] or {}).get("kind"),
+                                    "rationale": (p_["params"] or {}).get("rationale", ""),
+                                    "note": p_["reason"], "result": p_["result"]} for p_ in reversed(props)]),
+                     hide_index=True)
+        pend = [p_["id"] for p_ in props if p_["status"] == "proposed"]
+        appr = [p_["id"] for p_ in props if p_["status"] == "approved"]
+        if pend:
+            q1, q2, q3 = st.columns(3)
+            pid = q1.selectbox("Awaiting approval", pend)
+            if q2.button("Approve"):
+                qlab.approve(pid)
+                st.rerun()
+            dr = q3.text_input("Decline reason")
+            if q3.button("Decline"):
+                try:
+                    qlab.decline(pid, dr)
+                    st.rerun()
+                except ValueError as e:
+                    st.error(str(e))
+        if appr:
+            rid = st.selectbox("Approved, ready to run", appr)
+            if st.button("Run (deterministic, logged trial)"):
+                from parallax.research.quant_runner import make_runner
+                try:
+                    st.write(qlab.run(rid, make_runner(DATA, STATE, CONFIG)))
+                except Exception as e:  # cap reached, holdout, missing data: shown
+                    st.error(f"{type(e).__name__}: {e}")
+    else:
+        st.info("No proposals yet.")
 
 # ---------------------------------------------------------------- research agents (Phase 7)
 with tab_research:
@@ -134,6 +201,49 @@ with tab_research:
         if facts7:
             with st.expander("Deterministic facts given to the agent"):
                 st.json(facts7)
+    st.subheader("Red team (local Ollama model, different family from the analyst)")
+    th_events = [e for e in events.replay(types=[EventType.THESIS_WRITTEN]) if e.payload.get("ticker") == tk7]
+    if not th_events:
+        st.caption("No verified thesis for this ticker yet.")
+    else:
+        tid7 = st.selectbox("Thesis", [e.payload["thesis_id"] for e in reversed(th_events)], key="rt_tid")
+        if st.button("Run red team (free, local)"):
+            from parallax.pm.book import load_book as _lb
+            from parallax.research.crowding import crowding_stats
+            from parallax.research.llm import OllamaClient
+            from parallax.research.red_team import RedTeamAgent
+            ev7 = next(e for e in th_events if e.payload["thesis_id"] == tid7)
+            at7 = datetime.fromisoformat(ev7.payload["as_of"])
+            bk7 = _u7.basket_names("cybersecurity" if tk7 in _u7.basket("cybersecurity") else "live")
+            try:
+                crowd7 = crowding_stats(SeriesStore(DATA), tk7, _lb(book_path), at7, bk7)
+                rt7 = rcfg["red_team"]
+                rta = RedTeamAgent(OllamaClient(rt7["model"], rt7["host"], rt7["num_ctx"]), events, None,
+                                   analyst_family=rcfg["analyst"]["family"])
+                st.session_state["rt_res"] = (tid7, rta.review(tid7, DocStore(DATA).as_of(tk7, at7), at7,
+                                                               ev7.payload.get("facts", {}), crowd7), crowd7)
+            except Exception as e:  # e.g. Ollama not installed / not running: shown, not swallowed
+                st.error(f"{type(e).__name__}: {e}")
+        rtr = st.session_state.get("rt_res")
+        if rtr and rtr[0] == tid7:
+            _, rres, crowd7 = rtr
+            st.write(f"Status **{rres.status}** · verdict **{rres.verdict}**")
+            st.dataframe(pd.DataFrame([{"kind": p_["kind"], "status": p_["status"], "point": p_["text"]}
+                                       for p_ in rres.points]), hide_index=True)
+            st.caption("Crowding (deterministic): " + ", ".join(
+                f"{k}={v:.2f}" for k, v in crowd7.items() if isinstance(v, float)))
+        from parallax.pm.tickets import red_team_status as _rts
+        cur = _rts(events, tid7)
+        if cur is not None and cur.verdict == "reject" and not cur.overridden:
+            with st.form("override"):
+                why = st.text_area("Override the red team's reject: your written reason (permanent record)")
+                if st.form_submit_button("Log override"):
+                    from parallax.pm.journal import override_red_team
+                    try:
+                        override_red_team(events, tid7, tk7, why)
+                        st.success("Override recorded.")
+                    except ValueError as e:
+                        st.error(str(e))
 
 # ---------------------------------------------------------------- vol (Phase 6, research only)
 with tab_vol:
@@ -453,12 +563,15 @@ with tab_ticket:
         qty = c.number_input("Shares", min_value=1.0, value=50.0, step=1.0)
         price = d.number_input("Ref price", min_value=0.01, value=12.40, step=0.01)
         thesis_id = st.text_input("Thesis id (required for new risk)")
-        red_team = st.checkbox("Red-team review done")
         rationale = st.text_area("Rationale")
         submitted = st.form_submit_button("Check ticket")
     if submitted:
         t = TradeTicket(symbol.strip().upper(), side, float(qty), float(price), thesis_id=thesis_id or None,
-                        red_team_done=red_team, rationale=rationale, as_of=datetime.now(UTC))
+                        rationale=rationale, as_of=datetime.now(UTC))
+        from parallax.pm.tickets import red_team_status
+        rts = red_team_status(events, t.thesis_id)
+        st.caption("Red team (from the event log): " + ("no verified review" if rts is None else
+                   f"{rts.verdict}" + (" · overridden by PM" if rts.overridden else "")))
         dec = propose_ticket(t, RiskEngine(limits, kill), book, events)
         (st.success if dec.approved else st.error)(
             "Within limits" if dec.approved else "Rejected: " + "; ".join(dec.reasons))
@@ -568,7 +681,7 @@ with tab_status:
 | Bond maths, curve, KRDs, butterflies, curve-PCA OOS test | working (Phase 5, research only) |
 | Bachelier / Black, implied vs realized vol | working (Phase 6, research only) |
 | Analyst agent (cited theses, service profiles) + filings/headlines | working (Phase 7) |
-| Red team + quant researcher | Phase 8 |
+| Red team (local Ollama) + quant researcher (menu, approvals, caps) | working (Phase 8) |
 | Morning brief, journal, ticket queue | Phase 9 |
 """)
     st.caption("Free data limits: see docs/DATA_LIMITS.md. Fixed-income tickets are research-only at this size.")

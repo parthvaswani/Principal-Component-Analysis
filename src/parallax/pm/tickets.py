@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from parallax.core.event_log import EventLog
 from parallax.core.events import Event, EventType
 from parallax.risk.engine import Decision, RiskEngine
-from parallax.risk.types import Portfolio, TradeTicket
+from parallax.risk.types import Portfolio, RedTeamStatus, TradeTicket
 
 CSV_FIELDS = ["as_of", "symbol", "side", "qty", "ref_price", "notional", "thesis_id",
               "red_team_done", "rationale", "caveats"]
@@ -25,15 +25,33 @@ def _require_as_of(t: TradeTicket) -> datetime:
     return t.as_of
 
 
+def red_team_status(log: EventLog, thesis_id: str | None) -> RedTeamStatus | None:
+    """Latest verified (status ok) review for the thesis, and whether the PM overrode it afterwards."""
+    if not thesis_id:
+        return None
+    reviews = [e for e in log.replay(types=[EventType.RED_TEAM_REVIEW])
+               if e.payload.get("thesis_id") == thesis_id and e.payload.get("status") == "ok"]
+    if not reviews:
+        return None
+    last = reviews[-1]
+    overridden = any(e.payload.get("action") == "override_red_team" and e.payload.get("thesis_id") == thesis_id
+                     and e.known_time >= last.known_time for e in log.replay(types=[EventType.PM_DECISION]))
+    return RedTeamStatus(last.payload["verdict"], overridden)
+
+
 def propose_ticket(ticket: TradeTicket, engine: RiskEngine, pf: Portfolio, log: EventLog,
                    adv_shares: dict[str, float] | None = None) -> Decision:
-    d = engine.check(ticket, pf, adv_shares)
+    """Red-team status is looked up in the event log; a checkbox on the ticket is not trusted."""
+    rt = red_team_status(log, ticket.thesis_id)
+    d = engine.check(ticket, pf, adv_shares, red_team=rt)
     now = datetime.now(UTC)
     payload = asdict(ticket)
     payload["as_of"] = ticket.as_of.isoformat() if ticket.as_of else None
     log.append(Event(type=EventType.TICKET_PROPOSED, event_time=now, known_time=now, source="risk",
                      payload={"ticket": payload, "approved": d.approved, "reasons": d.reasons,
-                              "dd_state": d.dd_state.value}))
+                              "dd_state": d.dd_state.value,
+                              "red_team": None if rt is None else {"verdict": rt.verdict,
+                                                                   "overridden": rt.overridden}}))
     return d
 
 

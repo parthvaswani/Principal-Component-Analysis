@@ -148,3 +148,12 @@ def test_research_tab_lists_point_in_time_docs_without_calling_the_api(tmp_path,
     at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert not at.exception, at.exception
     assert _button(at, "Write thesis").disabled                       # needs the cost acknowledgement
+
+
+def test_quant_lab_and_ticket_tab_render_without_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception, at.exception
+    assert _button(at, "Propose (paid)").disabled
+    assert not any(c.label == "Red-team review done" for c in at.checkbox)   # status comes from the log now

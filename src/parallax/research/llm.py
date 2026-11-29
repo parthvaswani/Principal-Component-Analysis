@@ -56,6 +56,7 @@ class LLMResult:
 
 class LLMClient(Protocol):
     model: str
+    family: str          # provider/model family; the red team must differ from the analyst
 
     def complete_json(self, system: str, documents: list[str], question: str, schema: dict) -> LLMResult: ...
 
@@ -74,6 +75,7 @@ class FakeLLM:
     """Deterministic stand-in for tests and dry runs: replays queued responses (dict, raw str, or exception)."""
 
     model = "fake-model"
+    family = "fake"
 
     def __init__(self, responses: list) -> None:
         self.responses = list(responses)
@@ -89,6 +91,8 @@ class FakeLLM:
 
 
 class AnthropicClient:
+    family = "anthropic"
+
     def __init__(self, model: str = "claude-opus-5-5", effort: str = "high", fallbacks: bool = True,
                  max_tokens: int = 16000, client=None) -> None:
         self.model, self.effort, self.fallbacks, self.max_tokens = model, effort, fallbacks, max_tokens
@@ -153,3 +157,32 @@ class SpendGuard:
         with self.path.open("a") as f:
             f.write(json.dumps({"ts": datetime.now(UTC).isoformat(), "model": model, "cost_usd": cost,
                                 "usage": usage or {}}) + "\n")
+
+
+class OllamaClient:
+    """Local open-weights model served by Ollama (free, private, no API key). Used for the red team so
+    it is a different model family from the Claude analyst. JSON output is constrained by the schema."""
+
+    family = "ollama"
+
+    def __init__(self, model: str, host: str = "http://localhost:11434", num_ctx: int = 32768, client=None) -> None:
+        self.model, self.num_ctx = model, num_ctx
+        if client is None:
+            import ollama
+            client = ollama.Client(host=host)
+        self._c, self.host = client, host
+
+    def complete_json(self, system: str, documents: list[str], question: str, schema: dict) -> LLMResult:
+        user = ("\n\n".join(documents) + "\n\n" if documents else "") + question
+        try:
+            r = self._c.chat(model=self.model, messages=[{"role": "system", "content": system},
+                                                          {"role": "user", "content": user}],
+                             format=schema, options={"temperature": 0, "num_ctx": self.num_ctx}, stream=False)
+        except ConnectionError as e:
+            raise LLMError(f"Ollama not reachable at {self.host}: install it and run `ollama serve`") from e
+        if getattr(r, "done_reason", "stop") == "length":
+            raise LLMTruncated("output hit the context/length limit")
+        text = r.message.content or ""
+        usage = {"input_tokens": int(r.prompt_eval_count or 0), "output_tokens": int(r.eval_count or 0)}
+        return LLMResult(_parse(text), text, getattr(r, "model", self.model) or self.model, usage, 0.0,
+                         getattr(r, "done_reason", "stop") or "stop")

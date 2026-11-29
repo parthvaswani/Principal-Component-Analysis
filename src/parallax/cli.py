@@ -56,7 +56,7 @@ def release() -> None:
 @app.command("ticket-check")
 def ticket_check(symbol: str, side: str, qty: float, price: float,
                  thesis_id: str = typer.Option(None, help="thesis this ticket rests on"),
-                 red_team_done: bool = False, rationale: str = "") -> None:
+                 rationale: str = "") -> None:
     """Run a ticket through the deterministic risk engine and print it for manual entry."""
     from parallax.core.event_log import JsonlEventLog
     from parallax.pm.book import load_book
@@ -66,7 +66,7 @@ def ticket_check(symbol: str, side: str, qty: float, price: float,
     from parallax.risk.types import TradeTicket
 
     t = TradeTicket(symbol.upper(), side.lower(), qty, price, thesis_id=thesis_id,  # type: ignore[arg-type]
-                    red_team_done=red_team_done, rationale=rationale, as_of=datetime.now(UTC))
+                    rationale=rationale, as_of=datetime.now(UTC))     # red-team status comes from the event log
     engine = RiskEngine(Limits.from_yaml("config/risk_limits.yaml"), KillSwitch(STATE / "KILL"))
     d = propose_ticket(t, engine, load_book(_book_path()), JsonlEventLog(STATE / "events.jsonl"))
     typer.echo(to_text(t))
@@ -656,6 +656,142 @@ def fi_note_cmd(yes: bool = typer.Option(False, "--yes", help="confirm the paid 
     llm, log, guard, _ = _agent_ctx()
     r = write_fi_note(llm, log, guard, facts)
     typer.echo(f"status: {r.status}  cost ${r.cost_usd:.3f}")
+    if r.note:
+        typer.echo(r.note.model_dump_json(indent=2))
+    for x in r.reasons:
+        typer.echo(f"  - {x}")
+
+
+# ---------------------------------------------------------------- red team + quant researcher (Phase 8)
+quant_app = typer.Typer(help="Quant researcher: menu-bound proposals, PM approval, deterministic runs.")
+app.add_typer(quant_app, name="quant")
+
+
+def _thesis_event(thesis_id: str):
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.core.events import EventType
+    for e in reversed(JsonlEventLog(STATE / "events.jsonl").replay(types=[EventType.THESIS_WRITTEN])):
+        if e.payload.get("thesis_id") == thesis_id:
+            return e
+    raise typer.Exit(f"no verified thesis {thesis_id} in the event log")
+
+
+@app.command("red-team")
+def red_team_cmd(thesis_id: str) -> None:
+    """Red-team a verified thesis on a LOCAL Ollama model (different family from the analyst). Free."""
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.data import universe
+    from parallax.data.docstore import DocStore
+    from parallax.data.series_store import SeriesStore
+    from parallax.pm.book import load_book
+    from parallax.research.crowding import crowding_stats
+    from parallax.research.llm import OllamaClient
+    from parallax.research.red_team import RedTeamAgent
+    cfg = _research_cfg()
+    ev = _thesis_event(thesis_id)
+    t, as_of = ev.payload["ticker"], datetime.fromisoformat(ev.payload["as_of"])
+    basket = universe.basket_names("cybersecurity" if t in universe.basket("cybersecurity") else "live")
+    crowd = crowding_stats(SeriesStore(DATA), t, load_book(_book_path()), as_of, basket)
+    rt = cfg["red_team"]
+    agent = RedTeamAgent(OllamaClient(rt["model"], rt["host"], rt["num_ctx"]), JsonlEventLog(STATE / "events.jsonl"),
+                         None, analyst_family=cfg["analyst"]["family"])
+    r = agent.review(thesis_id, DocStore(DATA).as_of(t, as_of), as_of, ev.payload.get("facts", {}), crowd)
+    typer.echo(f"status: {r.status}  verdict: {r.verdict}  review: {r.review_id}")
+    for p in r.points:
+        typer.echo(f"  [{p['status']}] {p['kind']}: {p['text']}")
+    for x in r.reasons:
+        typer.echo(f"  - {x}")
+
+
+@app.command("journal-override")
+def journal_override(thesis_id: str, reason: str = typer.Option(..., help="why you proceed despite the red team")
+                     ) -> None:
+    """Log a PM override of a red-team 'reject' (permanent record)."""
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.pm.journal import override_red_team
+    ev = _thesis_event(thesis_id)
+    override_red_team(JsonlEventLog(STATE / "events.jsonl"), thesis_id, ev.payload["ticker"], reason)
+    typer.echo("override recorded")
+
+
+def _quant_lab():
+    from datetime import date as _d
+
+    from parallax.backtest.holdout import HoldoutGuard
+    from parallax.backtest.registry import HypothesisRegistry
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.research.llm import AnthropicClient, SpendGuard
+    from parallax.research.quant import QuantLab
+    cfg = _research_cfg()
+    q, g = cfg["quant"], cfg["spend_guard"]
+    hold = HoldoutGuard.from_yaml("config/holdout.yaml", HypothesisRegistry(STATE / "hypotheses.jsonl")).start
+
+    class _Lazy:                                         # only build the paid client when actually needed
+        model, family = q["model"], "anthropic"
+
+        def complete_json(self, *a):
+            return AnthropicClient(q["model"], q["effort"]).complete_json(*a)
+    assert isinstance(hold, _d)
+    return QuantLab(STATE / "quant.jsonl", _Lazy(), JsonlEventLog(STATE / "events.jsonl"),
+                    SpendGuard(STATE / "llm_spend.jsonl", g["max_calls_per_day"], g["max_usd_per_day"]),
+                    holdout_start=hold, batch_cap=q["batch_cap"], monthly_cap=q["monthly_cap"])
+
+
+def quant_context() -> str:
+    import json
+
+    from parallax.research.quant import past_results
+    past = past_results(STATE / "backtests.jsonl", STATE / "hypotheses.jsonl")[-30:]
+    rows = [{"trial": r["trial_id"], **{k: r["params"].get(k) for k in ("basket", "window", "k", "entry",
+                                                                         "adf_crit", "start", "end")},
+             **{k: r["metrics"].get(k) for k in ("sharpe", "dsr", "n_trials", "round_trips")}} for r in past]
+    return f"Past backtest trials (pre-holdout only): {json.dumps(rows, default=str)}"
+
+
+@quant_app.command("propose")
+def quant_propose(yes: bool = typer.Option(False, "--yes", help="confirm the paid API call")) -> None:
+    """Ask the quant researcher for up to 5 menu-bound proposals (paid Claude call)."""
+    if not yes:
+        raise typer.Exit("Add --yes to make the paid API call.")
+    for i in _quant_lab().propose(quant_context()):
+        typer.echo(i)
+    quant_list()
+
+
+@quant_app.command("list")
+def quant_list() -> None:
+    """Show proposals and their status."""
+    for p in _quant_lab().all():
+        typer.echo(f"{p['id']}  {p['status']:<9} {p.get('params', {}).get('kind', '?')}  "
+                   f"{p['reason'][:80] if p['reason'] else ''}")
+
+
+@quant_app.command("approve")
+def quant_approve(proposal_id: str) -> None:
+    _quant_lab().approve(proposal_id)
+    typer.echo("approved")
+
+
+@quant_app.command("decline")
+def quant_decline(proposal_id: str, reason: str = typer.Option(...)) -> None:
+    _quant_lab().decline(proposal_id, reason)
+    typer.echo("declined")
+
+
+@quant_app.command("run")
+def quant_run(proposal_id: str) -> None:
+    """Run an APPROVED proposal with deterministic code (logged trial; counts toward the monthly cap)."""
+    from parallax.research.quant_runner import make_runner
+    typer.echo(_quant_lab().run(proposal_id, make_runner(DATA, STATE)))
+
+
+@quant_app.command("memo")
+def quant_memo(proposal_ids: list[str], yes: bool = typer.Option(False, "--yes")) -> None:
+    """Memo on completed runs; every number must match the results (paid Claude call)."""
+    if not yes:
+        raise typer.Exit("Add --yes to make the paid API call.")
+    r = _quant_lab().memo(proposal_ids)
+    typer.echo(f"status: {r.status}")
     if r.note:
         typer.echo(r.note.model_dump_json(indent=2))
     for x in r.reasons:

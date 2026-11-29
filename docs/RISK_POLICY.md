@@ -8,6 +8,7 @@ All limits live in `config/risk_limits.yaml`. Numbers there are placeholders. At
 - **Kill switch:** file-backed, survives restarts. Engage from CLI or UI; release only via `parallax release`.
 - **Change control:** limit changes happen via commit + 24h cool-off, never intraday, and never after a loss on the same day.
 - **Book reconciliation:** you update `state/book.yaml` from your broker statement. Parallax never reads from or writes to a broker.
+- **Red team:** above the review threshold a verified red-team review is required (looked up in the event log, not self-declared). A `reject` verdict blocks new risk until you log an override with a written reason.
 - **Always allowed:** tickets that reduce risk.
 
 ## Account realities at this size

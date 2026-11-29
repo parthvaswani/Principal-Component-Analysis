@@ -1,11 +1,22 @@
 # Research agents (Phase 7). Live calls cost money on YOUR Anthropic account
 # (ANTHROPIC_API_KEY in your shell, or `ant auth login`). Tests never call the API.
 analyst:
+  family: anthropic
   model: claude-opus-5-5
   effort: high               # Opus 5.5 defaults to medium; set explicitly
   refusal_fallback: true     # server-side fallback (beta) when a safety classifier declines
   max_tokens: 16000
   budget_chars: 120000       # filing text sent per thesis (~30k tokens)
+red_team:                    # must be a different model family than the analyst (enforced in code)
+  provider: ollama           # local open-weights model: free, private, no key
+  model: qwen2.5:14b         # any model you have pulled (`ollama list`); larger = better, slower
+  host: http://localhost:11434
+  num_ctx: 32768
+quant:
+  model: claude-opus-5-5
+  effort: high
+  batch_cap: 5               # proposals per batch
+  monthly_cap: 20            # approved runs per UTC month
 spend_guard:
   max_calls_per_day: 20
   max_usd_per_day: 5.0

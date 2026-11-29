@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from .drawdown import DDState, drawdown_state
 from .killswitch import KillSwitch
 from .limits import Limits
-from .types import Portfolio, TradeTicket
+from .types import Portfolio, RedTeamStatus, TradeTicket
+
+_UNSET = object()
 
 
 @dataclass
@@ -27,8 +29,10 @@ class RiskEngine:
         self.limits = limits
         self.kill = kill
 
-    def check(self, ticket: TradeTicket, pf: Portfolio,
-              adv_shares: dict[str, float] | None = None) -> Decision:
+    def check(self, ticket: TradeTicket, pf: Portfolio, adv_shares: dict[str, float] | None = None,
+              red_team: RedTeamStatus | None | object = _UNSET) -> Decision:
+        """red_team: the latest verified review for the ticket's thesis (None = no review). When omitted,
+        the legacy ticket.red_team_done flag is used (backtests: systematic tickets below review size)."""
         L, nav = self.limits, pf.nav
         state = drawdown_state(pf, L)
         after = pf.after(ticket)
@@ -52,8 +56,11 @@ class RiskEngine:
                 why.append(f"gross limit {gross_cap:.0%} NAV exceeded")
             if abs(after.net) / nav > L.max_net_pct_abs:
                 why.append(f"net limit ±{L.max_net_pct_abs:.0%} NAV exceeded")
-            if ticket.notional / nav > L.red_team_required_above_pct and not ticket.red_team_done:
+            reviewed = ticket.red_team_done if red_team is _UNSET else red_team is not None
+            if ticket.notional / nav > L.red_team_required_above_pct and not reviewed:
                 why.append("red-team review required at this size")
+            if isinstance(red_team, RedTeamStatus) and red_team.verdict == "reject" and not red_team.overridden:
+                why.append("red team verdict is reject: log a PM override with a written reason to proceed")
             if pf.day_start_nav > 0 and (nav / pf.day_start_nav - 1) < -L.max_daily_loss_pct:
                 why.append("daily loss limit hit: no new risk today")
             adv = (adv_shares or {}).get(ticket.symbol)

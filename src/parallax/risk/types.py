@@ -49,6 +49,14 @@ class TradeTicket:
         return self.qty * self.ref_price
 
 
+@dataclass(frozen=True)
+class RedTeamStatus:
+    """Latest VERIFIED red-team review for a ticket's thesis, passed to the risk engine as data."""
+
+    verdict: Literal["proceed", "reduce_size", "reject"]
+    overridden: bool = False          # PM logged an override with a written reason
+
+
 @dataclass
 class Portfolio:
     """The PM's book as entered by the PM (read from a file, never from a broker API)."""
