@@ -17,6 +17,7 @@ class EventType(StrEnum):
     DATA_ARRIVED = "data.arrived"
     AGENT_CALL = "agent.call"                 # prompt hash, model, version, output
     THESIS_WRITTEN = "research.thesis_written"
+    THESIS_REJECTED = "research.thesis_rejected"   # failed a deterministic verifier
     RED_TEAM_REVIEW = "research.red_team_review"
     TICKET_PROPOSED = "pm.ticket_proposed"    # ticket + deterministic risk verdict
     PM_DECISION = "pm.decision"               # your decision journal entries

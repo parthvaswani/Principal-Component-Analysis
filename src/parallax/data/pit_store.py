@@ -12,6 +12,9 @@ class Doc:
     kind: str                # 10-K | 10-Q | 8-K | transcript | news
     known_time: datetime     # when we could first have seen it
     body: str
+    section: str = ""        # business | risk_factors | mdna | press_release | headline ...
+    title: str = ""
+    url: str = ""
 
 
 class PITStore:

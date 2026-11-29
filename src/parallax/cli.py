@@ -514,3 +514,149 @@ def vol_manual_add(instrument: str = typer.Option(..., help="e.g. 'swaption 1y10
     from parallax.vol.manual import add_manual_vol
     n = add_manual_vol(SeriesStore(DATA), instrument, vol_bp, _d.fromisoformat(obs_date), source)
     typer.echo("recorded" if n else "already recorded (same value)")
+
+
+# ---------------------------------------------------------------- research agents (Phase 7)
+def _research_cfg() -> dict:
+    return __import__("yaml").safe_load(Path("config/research.yaml").read_text())
+
+
+@fetch_app.command("filings")
+def fetch_filings_cmd(tickers: list[str] = typer.Argument(None, help="default: live book + cybersecurity")) -> None:
+    """10-K/10-Q sections and earnings press releases from EDGAR. Needs SEC_USER_AGENT."""
+    from parallax.data import universe
+    from parallax.data.docstore import DocStore
+    from parallax.data.raw_cache import RawCache
+    from parallax.data.sources import edgar
+    from parallax.data.sources.filings import fetch_filings
+    from parallax.data.sources.http import Fetcher
+    tk = tickers or sorted(set(universe.live_book()) | set(universe.basket("cybersecurity")))
+    try:
+        res = fetch_filings(tk, DATA, RawCache(DATA), DocStore(DATA), lambda ua, gap: Fetcher(ua, gap))
+    except edgar.MissingUserAgent as e:
+        raise typer.Exit(str(e)) from e
+    for t, n in res.items():
+        typer.echo(f"{t}: " + ("not an SEC registrant" if n < 0 else f"{n} new document sections"))
+
+
+@fetch_app.command("news")
+def fetch_news_cmd(tickers: list[str] = typer.Argument(None, help="default: live book + cybersecurity")) -> None:
+    """Headlines only (GDELT; credit: The GDELT Project). One request per ticker, 6s apart."""
+    from parallax.data import universe
+    from parallax.data.docstore import DocStore
+    from parallax.data.raw_cache import RawCache
+    from parallax.data.sources.gdelt import fetch_headlines
+    from parallax.data.sources.http import Fetcher
+    cfg = _research_cfg()
+    tk = tickers or sorted(set(universe.live_book()) | set(universe.basket("cybersecurity")))
+    f = Fetcher(min_interval_s=cfg["news"]["gdelt_min_interval_s"])
+    try:
+        res = fetch_headlines({t: cfg["names"].get(t, t) for t in tk}, DocStore(DATA), RawCache(DATA), f)
+    finally:
+        f.close()
+    for t, n in res.items():
+        msg = {-1: "rate limited by GDELT, try later", -2: "query rejected by GDELT (see raw cache)"}
+        typer.echo(f"{t}: " + msg.get(n, f"{n} new headlines"))
+
+
+@app.command("docs-status")
+def docs_status() -> None:
+    """Documents in the point-in-time document store, by ticker and kind."""
+    import polars as pl
+
+    from parallax.data.docstore import DocStore
+    summ = DocStore(DATA).summary()
+    if summ.is_empty():
+        raise typer.Exit("no documents yet: `parallax fetch filings` (needs SEC_USER_AGENT) / `parallax fetch news`")
+    with pl.Config(tbl_rows=200):
+        typer.echo(summ)
+
+
+def _agent_ctx():
+    from parallax.core.event_log import JsonlEventLog
+    from parallax.research.llm import AnthropicClient, SpendGuard
+    c = _research_cfg()
+    a, g = c["analyst"], c["spend_guard"]
+    llm = AnthropicClient(a["model"], a["effort"], a["refusal_fallback"], a["max_tokens"])
+    return llm, JsonlEventLog(STATE / "events.jsonl"), SpendGuard(STATE / "llm_spend.jsonl", g["max_calls_per_day"],
+                                                                  g["max_usd_per_day"]), c
+
+
+def _estimate(chars: int) -> str:
+    tok = chars / 4
+    return f"~{tok:,.0f} input tokens, roughly ${tok * 4e-6 * 1.25 + 4000 * 20e-6:.2f} (Opus 5.5, first call)"
+
+
+@app.command()
+def analyst(ticker: str, as_of: str = typer.Option(None, help="YYYY-MM-DD (default: now)"),
+            profile: bool = typer.Option(False, help="service profile instead of a thesis (cybersecurity)"),
+            yes: bool = typer.Option(False, "--yes", help="confirm the paid API call")) -> None:
+    """Analyst agent: cited thesis (or service profile) from filings known at as_of. Costs money."""
+    from parallax.data.docstore import DocStore
+    from parallax.data.series_store import SeriesStore
+    from parallax.research.analyst import AnalystAgent
+    from parallax.research.facts import equity_facts
+    ts = datetime.fromisoformat(as_of).replace(tzinfo=UTC) if as_of else datetime.now(UTC)
+    t = ticker.upper()
+    docs = DocStore(DATA).as_of(t, ts)
+    filings = [d for d in docs if d.kind != "headline"]
+    if not filings:
+        raise typer.Exit(f"no filings for {t} known at {ts:%Y-%m-%d}: run `parallax fetch filings {t}`")
+    budget = _research_cfg()["analyst"]["budget_chars"]
+    typer.echo(f"{len(filings)} filing sections known at {ts:%Y-%m-%d}. Estimate: "
+               f"{_estimate(min(budget, sum(len(d.body) for d in filings)))}")
+    if ts.date() < datetime.now(UTC).date():
+        typer.echo("NOTE: past as-of date. Documents are point-in-time, but the model's training data may "
+                   "include later events; do not backtest on historical theses.")
+    if not yes:
+        raise typer.Exit("Add --yes to make the paid API call.")
+    llm, log, guard, cfg = _agent_ctx()
+    a = AnalystAgent(llm, log, guard)
+    if profile:
+        r = a.service_profile(t, docs, ts)
+        typer.echo(f"status: {r.status}  cost ${r.cost_usd:.3f}")
+        if r.profile:
+            typer.echo(r.profile.model_dump_json(indent=2))
+    else:
+        facts = equity_facts(SeriesStore(DATA), t, ts)
+        r = a.write_thesis(t, docs, ts, facts, budget_chars=cfg["analyst"]["budget_chars"])
+        typer.echo(f"status: {r.status}  thesis_id: {r.thesis_id}  cost ${r.cost_usd:.3f}")
+        if r.thesis:
+            typer.echo(r.thesis.model_dump_json(indent=2))
+    for x in r.reasons:
+        typer.echo(f"  - {x}")
+
+
+@app.command("fi-note")
+def fi_note_cmd(yes: bool = typer.Option(False, "--yes", help="confirm the paid API call")) -> None:
+    """Fixed-income RV note from deterministic outputs (flies, curve-PCA test, vol). Research only."""
+    import json
+
+    from parallax.data.series_store import SeriesStore
+    from parallax.fixed_income.butterfly import fly_history
+    from parallax.fixed_income.data import par_wide
+    from parallax.research.fi_note import write_fi_note
+    cfg = _fi_cfg()
+    w = par_wide(SeriesStore(DATA), datetime.now(UTC), cfg["tenors"])
+    facts: dict = {}
+    for legs in cfg["flies"]:
+        h = fly_history(w, tuple(legs), cfg["fly_z_window"], cfg["pca_window"]).drop_nulls()
+        if h.height:
+            r = h.tail(1).to_dicts()[0]
+            key = "fly_" + "s".join(lab.removesuffix("Y") for lab in legs) + "s"
+            facts.update({f"{key}_bp": round(r["fly_bp"], 2), f"{key}_z": round(r["z"], 2)})
+    oos = STATE / "curve_oos.jsonl"
+    if oos.exists():
+        for line in oos.read_text().splitlines()[-2:]:
+            r = json.loads(line)
+            facts[f"curve_oos_w{r['params']['window']}_ic"] = round(r["pooled"]["reversion_ic"], 3)
+    typer.echo(f"facts: {facts}")
+    if not yes:
+        raise typer.Exit("Add --yes to make the paid API call.")
+    llm, log, guard, _ = _agent_ctx()
+    r = write_fi_note(llm, log, guard, facts)
+    typer.echo(f"status: {r.status}  cost ${r.cost_usd:.3f}")
+    if r.note:
+        typer.echo(r.note.model_dump_json(indent=2))
+    for x in r.reasons:
+        typer.echo(f"  - {x}")

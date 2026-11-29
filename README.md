@@ -27,7 +27,7 @@ src/parallax/
   pm/           tickets (propose/export), book loader, journal, morning brief (brief = stub)
   backtest/     registry, holdout guard, cost model, simulated account, replay engine (working + tested)
   fixed_income/ bond maths, curve + KRDs, butterflies, curve PCA + OOS test (working + tested, research only)
-  research/     analyst + red-team agents, thesis schemas, citation check   (partial)
+  research/     analyst agent, verifiers, retrieval, FI note, spend guard   (working + tested; red team = Phase 8)
   data/         PIT Parquet store, raw cache, known_time rules, sources     (working + tested)
   signals/      equity PCA-regression RV, XBRL fundamentals + peer valuation (working + tested)
   vol/          Bachelier/Black, implied/realized vol, snapshot surfaces    (working + tested, research only)
@@ -39,7 +39,7 @@ docs/          ARCHITECTURE, RISK_POLICY, ROADMAP, DATA_LIMITS, FIXED_INCOME_PCA
 ## Quickstart
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,ui,data]"
+pip install -e ".[dev,ui,data,agents]"
 pytest -q && ruff check src tests
 cp config/book.example.yaml state/book.yaml   # then edit by hand from your broker statement
 parallax ticket-check MBLY buy 50 12.40 --thesis-id t1 --rationale "test"
@@ -54,12 +54,13 @@ parallax backtest --basket live --scale small   # logged trial; see docs/BACKTES
 parallax bond --coupon 4.25 --maturity 2034-11-15 --yield 4.30
 parallax flies && parallax curve-oos   # research only; see docs/FIXED_INCOME.md
 parallax vol-surface --ticker TLT && parallax vol-compare --ticker TLT   # see docs/VOL.md
+parallax fetch filings && parallax fetch news && parallax analyst CRWD --yes   # paid; docs/RESEARCH.md
 parallax ui                       # local research UI
 parallax kill "reason" ; parallax release
 ```
 
 ## Status
-See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data), 3 (equity relative value), 4 (backtester), 5 (fixed-income analytics) and 6 (vol) are done.
+See `docs/ROADMAP.md` for the nine phases. Phases 1 (ticket-only refactor, guardrails, UI), 2 (point-in-time data), 3 (equity relative value), 4 (backtester), 5 (fixed-income analytics), 6 (vol) and 7 (analyst agent) are done.
 
 ## Disclaimer
 Research software, not investment advice. Managing outside capital may trigger adviser/fund

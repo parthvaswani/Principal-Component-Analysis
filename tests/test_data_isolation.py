@@ -31,3 +31,12 @@ def test_suite_blocks_outbound_network():
     from conftest import NetworkBlocked
     with pytest.raises(NetworkBlocked):
         socket.create_connection(("example.com", 443), timeout=1)
+
+
+def test_llm_sdk_only_in_the_llm_client_module():
+    allowed = SRC / "research" / "llm.py"
+    for f in SRC.rglob("*.py"):
+        if f == allowed:
+            continue
+        for m in _imports(f):
+            assert m.split(".")[0] != "anthropic", f"{f}: imports {m} (only research/llm.py may)"

@@ -21,6 +21,7 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.5", "mypy>=1.10"]
 ui = ["streamlit>=1.35"]
 data = ["yfinance>=0.2.50"]
+agents = ["anthropic>=2.0"]
 
 [project.scripts]
 parallax = "parallax.cli:app"

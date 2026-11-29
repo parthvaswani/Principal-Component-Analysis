@@ -203,3 +203,31 @@ def test_filter_quotes_with_no_forwards_is_empty_not_a_crash():
     calls = pd.DataFrame({"contractSymbol": ["X"], "strike": [90.0], "bid": [1.0], "ask": [1.2]})
     df = options.chain_rows("TLT", "2026-12-24", calls, calls, 89.0, datetime(2026, 11, 28, tzinfo=UTC))
     assert filter_quotes(df, datetime(2026, 11, 28, tzinfo=UTC), {}, FILTERS_DEFAULT).height == 0
+
+
+def test_fetcher_retry_never_faster_than_site_interval(monkeypatch):
+    import httpx
+
+    from parallax.data.sources import http as H
+    sleeps = []
+    monkeypatch.setattr(H.time, "sleep", lambda s: sleeps.append(s))
+    replies = iter([httpx.Response(429), httpx.Response(429, headers={"retry-after": "9"}),
+                    httpx.Response(200, text="ok")])
+    f = H.Fetcher(min_interval_s=6.0, transport=httpx.MockTransport(lambda req: next(replies)))
+    assert f.get("https://api.example.test/x") == b"ok"
+    retry_waits = [s for s in sleeps if s >= 6.0]
+    assert len(retry_waits) >= 2 and max(retry_waits) >= 9.0
+
+
+def test_gdelt_429_is_reported_not_raised(tmp_path):
+    import httpx
+
+    from parallax.data.docstore import DocStore
+    from parallax.data.raw_cache import RawCache
+    from parallax.data.sources.gdelt import fetch_headlines
+
+    class F:
+        def get(self, u):
+            req = httpx.Request("GET", u)
+            raise httpx.HTTPStatusError("429", request=req, response=httpx.Response(429, request=req))
+    assert fetch_headlines({"CRWD": "CrowdStrike"}, DocStore(tmp_path), RawCache(tmp_path), F()) == {"CRWD": -1}

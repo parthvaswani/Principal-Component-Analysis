@@ -132,3 +132,19 @@ def test_vol_tab_with_synthetic_snapshot(tmp_path, monkeypatch):
     assert not at.exception, at.exception
     _button(at, "Record vol").click().run()
     assert any("source" in e.value.lower() for e in at.error)          # empty source is refused
+
+
+def test_research_tab_lists_point_in_time_docs_without_calling_the_api(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from parallax.data.docstore import DocStore
+    from parallax.data.pit_store import Doc
+    DocStore(tmp_path / "data").add([
+        Doc("sec:x:business", "AEVA", "10-K", datetime(2026, 3, 1, tzinfo=UTC), "We sell FMCW lidar.", "business"),
+        Doc("gdelt:1", "AEVA", "headline", datetime(2026, 3, 2, tzinfo=UTC), "Aeva wins deal", "headline",
+            "Aeva wins deal", "https://example.com/a")])
+    monkeypatch.setenv("PARALLAX_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("PARALLAX_DATA_DIR", str(tmp_path / "data"))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception, at.exception
+    assert _button(at, "Write thesis").disabled                       # needs the cost acknowledgement

@@ -7,7 +7,7 @@
 | Auction results | Treasury FiscalData API (open, public domain) | Used as test fixtures for bond maths |
 | Equity prices | yfinance (Stooq now blocks scripts with a browser check) | No delisted names (survivorship bias); adjusted history is restated, not point-in-time; yfinance is unofficial and subject to Yahoo's terms |
 | Fundamentals | SEC EDGAR XBRL company facts | Point-in-time via filing date; trailing only, no consensus estimates |
-| Filings / news | EDGAR 8-K, company press RSS, GDELT | No licensed transcripts; news coverage uneven |
+| Filings / news | EDGAR 10-K/10-Q/8-K text; GDELT headlines (no article text, no tone) | No licensed transcripts; headlines are leads only; GDELT rate-limits to 1 request / 5s |
 | Borrow | none | Enter by hand from your broker |
 | Option chains | yfinance snapshots (TLT, IEF), from first fetch onward | No history before you start; quotes can be stale |
 | Rates vol | none (no swaption/cap surfaces, MOVE not free) | Pricers are exact; implied inputs must be entered by hand |

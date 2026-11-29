@@ -48,9 +48,92 @@ if kill.engaged:
     st.error(f"KILL SWITCH ENGAGED: {kill.reason}. New-risk tickets are rejected. "
              "Release with `parallax release` in a terminal.")
 
-tab_book, tab_ticket, tab_rv, tab_bt, tab_fi, tab_vol, tab_data, tab_curve, tab_hyp, tab_status = st.tabs(
-    ["Book & risk", "Ticket check", "Equity RV", "Backtest", "Fixed income", "Vol", "Data", "Treasury curve PCA",
-     "Hypothesis log", "Status"])
+(tab_book, tab_ticket, tab_research, tab_rv, tab_bt, tab_fi, tab_vol, tab_data, tab_curve, tab_hyp,
+ tab_status) = st.tabs(["Book & risk", "Ticket check", "Research", "Equity RV", "Backtest", "Fixed income", "Vol",
+                        "Data", "Treasury curve PCA", "Hypothesis log", "Status"])
+
+# ---------------------------------------------------------------- research agents (Phase 7)
+with tab_research:
+    import yaml as _y7
+
+    from parallax.data import universe as _u7
+    from parallax.data.docstore import DocStore
+
+    rcfg = _y7.safe_load((CONFIG / "research.yaml").read_text())
+    st.write("The analyst agent argues from filings known at the as-of date; deterministic code verifies every "
+             "citation and number; you decide. Headlines are leads, never evidence.")
+    a7, b7 = st.columns(2)
+    tk7 = a7.selectbox("Ticker", sorted(set(_u7.live_book()) | set(_u7.basket("cybersecurity"))), key="r_tk")
+    d7 = b7.date_input("As of", value=datetime.now(UTC).date(), key="r_asof")
+    ts7 = datetime(d7.year, d7.month, d7.day, 23, 59, tzinfo=UTC)
+    docs7 = DocStore(DATA).as_of(tk7, ts7)
+    filings7 = [d for d in docs7 if d.kind != "headline"]
+    heads7 = [d for d in docs7 if d.kind == "headline"]
+    if filings7:
+        st.dataframe(pd.DataFrame([{"doc_id": d.doc_id, "kind": d.kind, "section": d.section,
+                                    "known (UTC)": d.known_time, "chars": len(d.body)} for d in filings7]),
+                     hide_index=True)
+    else:
+        st.info(f"No filings for {tk7} known at {d7}. Run `parallax fetch filings {tk7}` "
+                "(needs SEC_USER_AGENT in your shell).")
+    if heads7:
+        with st.expander(f"{len(heads7)} headlines (GDELT, leads only)"):
+            st.dataframe(pd.DataFrame([{"seen": d.known_time, "headline": d.title, "url": d.url}
+                                       for d in reversed(heads7[-50:])]), hide_index=True)
+    if filings7:
+        chars = min(rcfg["analyst"]["budget_chars"], sum(len(d.body) for d in filings7))
+        est = chars / 4 * 4e-6 * 1.25 + 4000 * 20e-6
+        st.caption(f"Model {rcfg['analyst']['model']} (effort {rcfg['analyst']['effort']}). Estimated cost per call "
+                   f"≈ ${est:.2f}; daily caps: {rcfg['spend_guard']['max_calls_per_day']} calls / "
+                   f"${rcfg['spend_guard']['max_usd_per_day']:.2f}.")
+        if d7 < datetime.now(UTC).date():
+            st.warning("Past as-of date: documents are point-in-time, but the model's training data may include "
+                       "later events. Do not backtest on historical theses.")
+        ok7 = st.checkbox(f"I understand this calls the Anthropic API on my account (≈ ${est:.2f}).", key="r_ok")
+        c7a, c7b = st.columns(2)
+        run_thesis = c7a.button("Write thesis", disabled=not ok7)
+        run_prof = c7b.button("Service profile", disabled=not ok7 or tk7 not in _u7.basket("cybersecurity"))
+        if run_thesis or run_prof:
+            from parallax.research.analyst import AnalystAgent
+            from parallax.research.facts import equity_facts
+            from parallax.research.llm import AnthropicClient, SpendGuard, SpendLimit
+            try:
+                an = rcfg["analyst"]
+                agent7 = AnalystAgent(AnthropicClient(an["model"], an["effort"], an["refusal_fallback"],
+                                                      an["max_tokens"]), events,
+                                      SpendGuard(STATE / "llm_spend.jsonl", rcfg["spend_guard"]["max_calls_per_day"],
+                                                 rcfg["spend_guard"]["max_usd_per_day"]))
+                if run_thesis:
+                    facts7 = equity_facts(SeriesStore(DATA), tk7, ts7, CONFIG)
+                    st.session_state["r_res"] = (tk7, agent7.write_thesis(tk7, docs7, ts7, facts7,
+                                                                          an["budget_chars"]), facts7)
+                else:
+                    st.session_state["r_res"] = (tk7, agent7.service_profile(tk7, docs7, ts7), {})
+            except SpendLimit as e:
+                st.error(str(e))
+            except Exception as e:  # shown to the PM (e.g. missing API key), not swallowed
+                st.error(f"{type(e).__name__}: {e}")
+    got7 = st.session_state.get("r_res")
+    if got7 and got7[0] == tk7:
+        _, res7, facts7 = got7
+        (st.success if res7.status == "ok" else st.warning)(f"Status: {res7.status} · cost ${res7.cost_usd:.3f}"
+                                                             + (f" · thesis id {res7.thesis_id}" if res7.thesis_id
+                                                                else ""))
+        for r_ in res7.reasons:
+            st.write(f"- {r_}")
+        if res7.thesis:
+            th = res7.thesis
+            st.markdown(f"**{th.direction.upper()} {th.ticker}** · horizon {th.horizon_days}d\n\n{th.summary}\n\n"
+                        f"**Variant view:** {th.variant_view}")
+            st.write("Catalysts:", th.catalysts)
+            st.write("Kill criteria:", th.kill_criteria)
+            for c_ in th.citations:
+                st.caption(f"[{c_.doc_id}] “{c_.passage}”")
+        if res7.profile:
+            st.json(res7.profile.model_dump())
+        if facts7:
+            with st.expander("Deterministic facts given to the agent"):
+                st.json(facts7)
 
 # ---------------------------------------------------------------- vol (Phase 6, research only)
 with tab_vol:
@@ -484,7 +567,7 @@ with tab_status:
 | Backtester (costs, risk engine, deflated Sharpe, holdout-eval) | working (Phase 4) |
 | Bond maths, curve, KRDs, butterflies, curve-PCA OOS test | working (Phase 5, research only) |
 | Bachelier / Black, implied vs realized vol | working (Phase 6, research only) |
-| Analyst agent + news | Phase 7 |
+| Analyst agent (cited theses, service profiles) + filings/headlines | working (Phase 7) |
 | Red team + quant researcher | Phase 8 |
 | Morning brief, journal, ticket queue | Phase 9 |
 """)
